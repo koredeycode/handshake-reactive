@@ -49,6 +49,11 @@ function WalletOrderRow({ row, wallet, now }: WalletOrderProps) {
       if (hop.key === 'reactive') return true
       if (hop.key.startsWith('payment')) return isBuyer
       if (hop.key.startsWith('asset')) return isSeller
+      // Extra race-loser refund: only the losing seller may see its hash.
+      if (hop.key === 'raceLoserRefund') {
+        const depositor = hop.event?.fields?.depositor
+        return !!depositor && depositor.toLowerCase() === address
+      }
       return false
     })
     .filter((hop) => !!hop.event?.txHash)
@@ -112,7 +117,7 @@ function WalletOrderRow({ row, wallet, now }: WalletOrderProps) {
         <summary className="w-fit cursor-pointer text-[10px] text-ink-400">Advanced</summary>
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-ink-400">
           <span className="tnum font-mono">Nonce {order.nonce.toString()}</span>
-          <span className="tnum font-mono">Last action {formatTimestamp(order.lastActionTimestamp)}</span>
+          <span className="tnum font-mono">Index updated {formatTimestamp(order.lastActionTimestamp)}</span>
         </div>
       </details>
     </li>

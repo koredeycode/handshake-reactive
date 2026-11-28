@@ -1073,4 +1073,38 @@ contract EscrowTest is Test {
         (,,, bytes memory assetPayload) = rcSys.callbacks(1);
         assertEq(bytes4(assetPayload), bytes4(keccak256("refund(address,bytes32,address,uint64)")));
     }
+
+    /// @dev M5 end-to-end: many permissionless reannounce() calls inside RETRY_COOLDOWN
+    ///      must not turn one lost Locked log into an unbounded stream of RC callbacks.
+    function testRepeatedReannounceInsideCooldownIssuesOneCallback() public {
+        _setupReactiveRecovery();
+        _lockRcPayment(); // PaymentLocked log lost in transit
+        vm.warp(rcDeadline + 1);
+
+        vm.expectEmit(true, true, true, true);
+        emit PaymentEscrow.PaymentLocked(rcOrder, BUYER, SELLER, address(usd), PAYMENT_AMOUNT, rcTerms, rcDeadline);
+        vm.prank(STRANGER);
+        paymentEscrow.reannounce(rcOrder);
+        _reactRc(_rcLockedLog(true, BUYER, SELLER, address(usd), PAYMENT_AMOUNT));
+        assertEq(rcSys.callbackCount(), 1);
+        uint64 nonceAfterFirst = rc.getOrder(rcOrder).nonce;
+        rcSys.resetCallbacks();
+
+        for (uint256 i = 0; i < 20; i++) {
+            vm.prank(STRANGER);
+            paymentEscrow.reannounce(rcOrder);
+            _reactRc(_rcLockedLog(true, BUYER, SELLER, address(usd), PAYMENT_AMOUNT));
+        }
+        assertEq(rcSys.callbackCount(), 0, "no duplicate refund callbacks inside cooldown");
+        assertEq(rc.getOrder(rcOrder).nonce, nonceAfterFirst, "no unbounded nonce growth");
+        assertEq(uint8(paymentEscrow.getLeg(rcOrder).state), uint8(PaymentEscrow.LegState.LOCKED));
+
+        // A lost callback can still be recovered after the cooldown.
+        vm.warp(block.timestamp + 31);
+        vm.prank(STRANGER);
+        paymentEscrow.reannounce(rcOrder);
+        _reactRc(_rcLockedLog(true, BUYER, SELLER, address(usd), PAYMENT_AMOUNT));
+        assertEq(rcSys.callbackCount(), 1);
+        assertEq(rc.getOrder(rcOrder).nonce, nonceAfterFirst + 1);
+    }
 }

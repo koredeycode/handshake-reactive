@@ -528,6 +528,165 @@ contract HandshakeReactiveTest is Test {
         assertTrue(rc.getOrder(emptyId).paymentRefundRequested);
     }
 
+    // ------------------------------------------------------- H2: one-leg refund pruning
+    // A single seen-and-refunded leg is fund-free. It must not occupy _orderIds forever,
+    // otherwise MAX_ORDERS becomes a permanent createOrder brick. All fixtures here are
+    // local Foundry logs/storage — no fork, broadcast or transaction.
+
+    /// @dev The primary stranded flow: payment locked, seller never locked, cron refunds
+    ///      the payment leg. assetSeen stays false, so assetClosed can never become true.
+    function testPrunePaymentOnlyExpiryRefund() public {
+        bytes32 oneLeg = keccak256("prune-payment-only-refund");
+        bytes32 openControl = id; // setUp order: never touched, must stay in the index
+        _createOrder(oneLeg, 120);
+        _useOrder(oneLeg);
+        _paymentLock();
+        vm.warp(deadline + 1);
+        _react(_cronLog());
+
+        HandshakeReactive.Order memory beforeTerminal = rc.getOrder(oneLeg);
+        assertTrue(beforeTerminal.refundRequested);
+        assertTrue(beforeTerminal.paymentRefundRequested);
+        assertFalse(beforeTerminal.assetSeen);
+        assertEq(rc.orderCount(), 2);
+
+        _react(_terminalLog(true, false, BUYER, PAYMENT_AMOUNT, 1));
+        HandshakeReactive.Order memory o = rc.getOrder(oneLeg);
+        assertTrue(o.paymentClosed);
+        assertFalse(o.assetClosed);
+        assertFalse(o.assetSeen);
+
+        rc.pruneClosedOrders(100);
+        assertEq(rc.orderCount(), 1);
+        assertEq(rc.orderIds(0), openControl);
+        assertEq(rc.getOrder(oneLeg).buyer, BUYER); // mapping entry survives
+    }
+
+    /// @dev Asset-only mirror: the seller locks first, the buyer never does, and the
+    ///      asset leg is refunded at expiry. paymentSeen stays false.
+    function testPruneAssetOnlyExpiryRefund() public {
+        bytes32 oneLeg = keccak256("prune-asset-only-refund");
+        _createOrder(oneLeg, 120);
+        _useOrder(oneLeg);
+        _assetLock(); // winner = SELLER, assetSeen = true
+        vm.warp(deadline + 1);
+        _react(_cronLog());
+
+        HandshakeReactive.Order memory beforeTerminal = rc.getOrder(oneLeg);
+        assertTrue(beforeTerminal.refundRequested);
+        assertTrue(beforeTerminal.assetRefundRequested);
+        assertFalse(beforeTerminal.paymentSeen);
+        assertEq(rc.orderCount(), 2);
+
+        _react(_terminalLog(false, false, SELLER, ASSET_AMOUNT, 1));
+        HandshakeReactive.Order memory o = rc.getOrder(oneLeg);
+        assertTrue(o.assetClosed);
+        assertFalse(o.paymentClosed);
+        assertFalse(o.paymentSeen);
+
+        rc.pruneClosedOrders(100);
+        assertEq(rc.orderCount(), 1);
+        assertEq(rc.getOrder(oneLeg).seller, SELLER);
+    }
+
+    /// @dev Invalid terms on a single seen leg: paymentSeen + refundRequested + invalid,
+    ///      asset never seen. The payment refund closes the only seen leg.
+    function testPruneInvalidTermsOneLegRefund() public {
+        bytes32 badTerms = keccak256("prune-invalid-one-leg");
+        _createOrder(badTerms, 120);
+        _useOrder(badTerms);
+        IReactive.LogRecord memory badLog = _lockedLog(true, BUYER, SELLER);
+        badLog.data = abi.encode(PAYMENT_TOKEN, PAYMENT_AMOUNT, bytes32("wrong-terms"), deadline);
+        _react(badLog);
+
+        HandshakeReactive.Order memory o = rc.getOrder(badTerms);
+        assertTrue(o.invalid);
+        assertTrue(o.refundRequested);
+        assertTrue(o.paymentSeen);
+        assertFalse(o.assetSeen);
+        assertEq(sys.callbackCount(), 1);
+        assertEq(bytes4(_callback(0).payload), REFUND_PAYMENT_SELECTOR);
+
+        _react(_terminalLog(true, false, BUYER, PAYMENT_AMOUNT, 1));
+        assertTrue(rc.getOrder(badTerms).paymentClosed);
+
+        rc.pruneClosedOrders(100);
+        assertEq(rc.orderCount(), 1);
+    }
+
+    /// @dev Cancellation of an open order after the buyer's payment was seen and refunded.
+    function testPruneCancelledOpenOrderAfterPaymentRefund() public {
+        bytes32 cancelled = keccak256("prune-cancelled-payment-refund");
+        _createOpenOrder(cancelled, 120);
+        _useOrder(cancelled);
+        _openPaymentLock();
+        vm.prank(BUYER);
+        rc.cancelOrder(cancelled);
+        assertTrue(rc.getOrder(cancelled).invalid);
+        assertTrue(rc.getOrder(cancelled).refundRequested);
+
+        _react(_terminalLog(true, false, BUYER, PAYMENT_AMOUNT, 1));
+        HandshakeReactive.Order memory o = rc.getOrder(cancelled);
+        assertTrue(o.paymentClosed);
+        assertFalse(o.assetSeen);
+        assertEq(o.winner, address(0)); // the open order was never matched
+
+        rc.pruneClosedOrders(100);
+        assertEq(rc.orderCount(), 1);
+    }
+
+    /// @dev Only fund-free terminal orders may go: open, in-flight, and refund-pending
+    ///      orders with an unclosed seen leg must all survive a pruning pass.
+    function testPruneNeverRemovesOpenOrInFlightOrders() public {
+        bytes32 openNoDecision = id; // setUp order: no legs, no decision
+        bytes32 cancelledEmpty = keccak256("prune-cancelled-empty");
+        bytes32 inFlight = keccak256("prune-in-flight");
+        bytes32 refundPending = keccak256("prune-refund-pending");
+
+        _createOpenOrder(cancelledEmpty, 120);
+        _useOrder(cancelledEmpty);
+        vm.prank(BUYER);
+        rc.cancelOrder(cancelledEmpty); // refundRequested, but no leg ever seen
+
+        _createOrder(inFlight, 120);
+        _useOrder(inFlight);
+        _paymentLock();
+        _assetLock(); // settleRequested, both legs locked but not closed
+
+        _createOrder(refundPending, 120);
+        _useOrder(refundPending);
+        IReactive.LogRecord memory badLog = _lockedLog(true, BUYER, SELLER);
+        badLog.data = abi.encode(PAYMENT_TOKEN, PAYMENT_AMOUNT, bytes32("wrong-terms"), deadline);
+        _react(badLog); // paymentSeen + refundRequested, still unclosed
+
+        uint256 before = rc.orderCount();
+        assertEq(before, 4);
+        rc.pruneClosedOrders(100);
+        assertEq(rc.orderCount(), before);
+        assertEq(rc.getOrder(openNoDecision).buyer, BUYER);
+        assertTrue(rc.getOrder(cancelledEmpty).refundRequested);
+        assertTrue(rc.getOrder(inFlight).settleRequested);
+        assertTrue(rc.getOrder(refundPending).paymentSeen);
+        assertFalse(rc.getOrder(refundPending).paymentClosed);
+
+        // A genuinely closed order is removed from the same mixed index.
+        bytes32 closed = keccak256("prune-mixed-closed");
+        _createOrder(closed, 120);
+        _closeOrder(closed);
+        rc.pruneClosedOrders(100);
+        assertEq(rc.orderCount(), before);
+        assertFalse(rc.isClosed(openNoDecision));
+        assertTrue(rc.isClosed(closed)); // still readable via orders[id]
+        assertEq(rc.getOrder(closed).buyer, BUYER);
+        // Four old ids remain: find them by scanning the compacted index.
+        uint256 remainingClosed;
+        for (uint256 i = 0; i < rc.orderCount(); i++) {
+            bytes32 indexed_ = rc.orderIds(i);
+            if (rc.isClosed(indexed_)) remainingClosed += 1;
+        }
+        assertEq(remainingClosed, 0);
+    }
+
     // --------------------------------------------------------------- subscriptions
 
     function testSetVenueOwnerOnlyAndInstallsNineteenSubscriptions() public view {
@@ -631,6 +790,71 @@ contract HandshakeReactiveTest is Test {
         rc.setVenue(UNICHAIN_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
         // A chain with no in-flight orders can still be replaced.
         rc.setVenue(SEPOLIA_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+    }
+
+    /// @dev M2: pruning removes the id from _orderIds, but a delayed/reannounced Locked
+    ///      log for that id must still find its escrow registered. The venue is therefore
+    ///      frozen for a bounded grace window after pruning a not-fully-closed order.
+    function testPrunedOneLegOrderFreezesVenueUntilGraceExpires() public {
+        HandshakeReactive fresh = new HandshakeReactive{value: 1 ether}();
+        rc = fresh;
+        rc.setVenue(BASE_CHAIN, BASE_ESCROW, BASE_ASSET_ESCROW);
+        rc.setVenue(UNICHAIN_CHAIN, UNICHAIN_PAYMENT_ESCROW, UNICHAIN_ESCROW);
+
+        bytes32 oneLeg = keccak256("m2-pruned-one-leg");
+        _createOrder(oneLeg, 120);
+        _useOrder(oneLeg);
+        _paymentLock();
+        vm.warp(deadline + 1);
+        _react(_cronLog());
+        _react(_terminalLog(true, false, BUYER, PAYMENT_AMOUNT, 1));
+        assertTrue(rc.getOrder(oneLeg).paymentClosed);
+        rc.pruneClosedOrders(10);
+        assertEq(rc.orderCount(), 0);
+
+        uint256 guard = rc.venueLateLockUntil(BASE_CHAIN);
+        assertGt(guard, block.timestamp);
+        assertGt(rc.venueLateLockUntil(UNICHAIN_CHAIN), block.timestamp);
+
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.setVenue(BASE_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.setVenue(UNICHAIN_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.unsubscribeAll();
+
+        // The delayed log still resolves against the registered venue while frozen.
+        sys.resetCallbacks();
+        _react(_lockedLog(true, BUYER, SELLER));
+        assertEq(sys.callbackCount(), 1);
+        assertEq(bytes4(_callback(0).payload), REFUND_PAYMENT_SELECTOR);
+
+        // After the grace window the owner may replace the venue again.
+        vm.warp(guard + 1);
+        rc.setVenue(BASE_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        (address paymentEscrow,, bool registered) = rc.venue(BASE_CHAIN);
+        assertEq(paymentEscrow, NEW_PAYMENT_ESCROW);
+        assertTrue(registered);
+    }
+
+    /// @dev Fully terminal orders carry no late-lock risk, so pruning them must not
+    ///      freeze the venue or block unsubscribeAll().
+    function testPruneBothClosedOrderDoesNotFreezeVenue() public {
+        HandshakeReactive fresh = new HandshakeReactive{value: 1 ether}();
+        rc = fresh;
+        rc.setVenue(BASE_CHAIN, BASE_ESCROW, BASE_ASSET_ESCROW);
+        rc.setVenue(UNICHAIN_CHAIN, UNICHAIN_PAYMENT_ESCROW, UNICHAIN_ESCROW);
+
+        bytes32 closedId = keccak256("m2-both-closed");
+        _createOrder(closedId, 120);
+        _closeOrder(closedId);
+        rc.pruneClosedOrders(10);
+        assertEq(rc.orderCount(), 0);
+        assertEq(rc.venueLateLockUntil(BASE_CHAIN), 0);
+        assertEq(rc.venueLateLockUntil(UNICHAIN_CHAIN), 0);
+
+        rc.setVenue(BASE_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        rc.unsubscribeAll();
     }
 
     function testReplaceVenueUnsubscribesOldAndSubscribesNew() public {
@@ -1515,6 +1739,83 @@ contract HandshakeReactiveTest is Test {
         assertTrue(rc.isClosed(id));
     }
 
+    // ---------------------------------------------------------------- M5: spam bounds
+
+    /// @dev M5: reannouncing a payment leg whose refund is already in flight must not
+    ///      issue another 500k-gas callback inside RETRY_COOLDOWN. The first late lock
+    ///      is refundable; recovery is possible after the cooldown.
+    function testRepeatedReannounceInsideCooldownIssuesOneRefundCallback() public {
+        _useOrder(id);
+        _paymentLock();
+        vm.warp(deadline + 1);
+        _react(_cronLog()); // refund decision + first payment refund callback (nonce 1)
+        assertEq(sys.callbackCount(), 1);
+        sys.resetCallbacks();
+
+        uint64 nonceAfterDecision = rc.getOrder(id).nonce;
+        for (uint256 i = 0; i < 20; i++) {
+            _react(_lockedLog(true, BUYER, SELLER)); // what paymentEscrow.reannounce() emits
+        }
+        HandshakeReactive.Order memory o = rc.getOrder(id);
+        assertEq(sys.callbackCount(), 1, "at most one refund callback per cooldown");
+        assertEq(o.nonce, nonceAfterDecision + 1, "no unbounded nonce growth");
+        assertEq(bytes4(_callback(0).payload), REFUND_PAYMENT_SELECTOR);
+
+        // Lost-callback recovery after the cooldown stays possible.
+        vm.warp(block.timestamp + 31);
+        _react(_lockedLog(true, BUYER, SELLER));
+        assertEq(sys.callbackCount(), 2);
+        assertEq(rc.getOrder(id).nonce, nonceAfterDecision + 2);
+    }
+
+    /// @dev Race-loser refunds are per depositor: repeating one loser's reannounce is
+    ///      bounded, but a DIFFERENT loser must still be refunded (F-03 not weakened).
+    function testRepeatedRaceLoserReannounceIsBoundedPerSeller() public {
+        _paymentLock();
+        _assetLock(); // winner = SELLER, settlement requested at nonce 1
+        sys.resetCallbacks();
+
+        _react(_lockedLog(false, SELLER_TWO, BUYER)); // first loser refund
+        assertEq(sys.callbackCount(), 1);
+        uint64 nonceAfterLoser = rc.getOrder(id).nonce;
+        for (uint256 i = 0; i < 20; i++) {
+            _react(_lockedLog(false, SELLER_TWO, BUYER));
+        }
+        assertEq(sys.callbackCount(), 1);
+        assertEq(rc.getOrder(id).nonce, nonceAfterLoser);
+        assertEq(rc.getOrder(id).assetLockCount, 2);
+
+        address distinctLoser = address(0x7777);
+        _react(_lockedLog(false, distinctLoser, BUYER));
+        assertEq(sys.callbackCount(), 2);
+        (,, address refundedSeller,) = abi.decode(_args(_callback(1).payload), (address, bytes32, address, uint64));
+        assertEq(refundedSeller, distinctLoser);
+        assertEq(rc.getOrder(id).assetLockCount, 3);
+        assertFalse(rc.getOrder(id).refundRequested);
+    }
+
+    /// @dev Nit: assetLockCount is a distinct-seller count. Reannouncing the winner or
+    ///      an already-counted loser must not burn a MAX_ASSET_LOCKS slot.
+    function testAssetLockCountIsIdempotentPerSeller() public {
+        _paymentLock();
+        _assetLock(); // winner = SELLER, count = 1
+        assertEq(rc.getOrder(id).assetLockCount, 1);
+
+        for (uint256 i = 0; i < 20; i++) {
+            _react(_lockedLog(false, SELLER, BUYER)); // winner reannounce
+        }
+        assertEq(rc.getOrder(id).assetLockCount, 1);
+
+        _react(_lockedLog(false, SELLER_TWO, BUYER)); // distinct loser
+        assertEq(rc.getOrder(id).assetLockCount, 2);
+        for (uint256 i = 0; i < 20; i++) {
+            _react(_lockedLog(false, SELLER_TWO, BUYER)); // loser reannounce
+        }
+        assertEq(rc.getOrder(id).assetLockCount, 2);
+        assertEq(rc.getOrder(id).winner, SELLER);
+        assertTrue(rc.getOrder(id).settleRequested);
+    }
+
     // --------------------------------------------------------- debt / unsubscribe
 
     function testCoverDebtAndUnsubscribeAll() public {
@@ -1993,6 +2294,21 @@ contract HandshakeReactiveTest is Test {
         vm.expectRevert(abi.encodeWithSignature("ZeroAmount()"));
         rc.rescueNative(payable(STRANGER), 0);
         assertEq(address(rc).balance, 3 ether);
+    }
+
+    /// @dev Overdraw used to panic on the checked subtraction (0x11). It must now
+    ///      revert with a diagnostic custom error carrying available/requested amounts.
+    function testRescueNativeRejectsOverdrawWithCustomError() public {
+        uint256 balance = 2 ether;
+        uint256 requested = balance + 1;
+        vm.deal(address(rc), balance);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(HandshakeReactive.InsufficientNativeBalance.selector, balance, requested)
+        );
+        rc.rescueNative(payable(STRANGER), requested);
+        assertEq(address(rc).balance, balance);
+        assertEq(STRANGER.balance, 0);
     }
 
     function testRescueNativeRejectsOutstandingDebt() public {

@@ -137,6 +137,8 @@ export const ssePayloadSchemas = {
     chainId: z.number(),
     txHash: hex32,
     protocolViolation: z.boolean().optional(),
+    // Expected late race-loser refund after a settle decision: leg-level only.
+    raceLoser: z.boolean().optional(),
   }),
   'order.settled': z.object({
     ...meta,

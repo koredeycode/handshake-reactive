@@ -56,7 +56,7 @@ export const reactiveAbi = [
           { name: 'nonce', type: 'uint64' },
           { name: 'lastActionTimestamp', type: 'uint256' },
           { name: 'winner', type: 'address' },
-          { name: 'assetLockCount', type: 'uint8' },
+          { name: 'assetLockCount', type: 'uint256' },
           { name: 'paymentRequestNonce', type: 'uint64' },
           { name: 'assetRequestNonce', type: 'uint64' },
           { name: 'venue', type: 'tuple', components: venueComponents },
@@ -216,6 +216,14 @@ export const paymentEscrowAbi = [
     ],
     outputs: [],
   },
+  /** Permissionless re-emission of a still-LOCKED leg's original event. */
+  {
+    type: 'function',
+    name: 'reannounce',
+    stateMutability: 'nonpayable',
+    inputs: [{ name: 'orderId_', type: 'bytes32' }],
+    outputs: [],
+  },
 ] as const
 
 /** Race-mode asset escrow: legs keyed by (orderId, seller). */
@@ -248,6 +256,17 @@ export const assetEscrowAbi = [
       { name: 'counterparty_', type: 'address' },
       { name: 'termsHash_', type: 'bytes32' },
       { name: 'deadline_', type: 'uint256' },
+    ],
+    outputs: [],
+  },
+  /** Permissionless re-emission of a still-LOCKED seller leg's original event. */
+  {
+    type: 'function',
+    name: 'reannounce',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'orderId_', type: 'bytes32' },
+      { name: 'seller_', type: 'address' },
     ],
     outputs: [],
   },

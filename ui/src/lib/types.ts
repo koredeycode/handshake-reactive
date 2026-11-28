@@ -144,6 +144,9 @@ export interface ProofData {
   assetReleased?: ProofEvent
   paymentRefunded?: ProofEvent
   assetRefunded?: ProofEvent
+  /** Extra asset refund from a non-winning seller in a race order. It is NOT
+   *  the order-level refund proof and must never drive settlement presentation. */
+  raceLoserRefund?: ProofEvent
   scan: {
     lasnaFrom: bigint
     /** Role-keyed windows: payment/asset chains come from the order's venue. */

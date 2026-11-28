@@ -1,8 +1,8 @@
 import { useRealtime } from './RealtimeProvider'
 import { CHAIN_IDS } from './chains'
-import { isZeroAddress } from './format'
+import { isZeroAddress, sameAddress } from './format'
 import { useNow } from './useNow'
-import type { Leg, Order, OrderStatus, ProofData, RefundReason } from './types'
+import type { Leg, Order, OrderStatus, ProofData, ProofEvent, RefundReason } from './types'
 
 /** Open orders carry a zero seller: any connected wallet can take the asset leg. */
 export function isOpenOrder(order?: Order | null): boolean {
@@ -233,7 +233,8 @@ export function refundReasonSentence(value?: string | null): string | null {
 /**
  * On-chain/index evidence that a refund actually happened. A persisted reason
  * string on its own is NOT evidence: historical rows carried `race_loser` on
- * healthy matched orders because of a bad WINNER mapping.
+ * healthy matched orders because of a bad WINNER mapping. Asset evidence is
+ * seller-scoped: a race loser's refund is never the winner's (or buyer's) proof.
  */
 export interface RefundEvidence {
   decision: boolean
@@ -251,19 +252,62 @@ const NO_REFUND_EVIDENCE: RefundEvidence = {
   assetLegRefunded: false,
 }
 
-/** Gather the refund evidence available to a given view. */
+type EvidenceProof = Pick<ProofData, 'paymentRefunded' | 'assetRefunded' | 'raceLoserRefund'>
+type EvidenceLeg = Pick<Leg, 'state' | 'depositor'>
+
+/** Both kinds of asset refund: the order-level one and an extra race-loser one. */
+function assetRefundEvents(proof?: EvidenceProof | null): ProofEvent[] {
+  return [proof?.raceLoserRefund, proof?.assetRefunded].filter(
+    (event): event is ProofEvent => !!event,
+  )
+}
+
+/** The seller whose asset was refunded, when the timeline actually shows one. */
+export function assetRefundSeller(
+  proof?: EvidenceProof | null,
+  seller?: string | null,
+): string | null {
+  const refunds = assetRefundEvents(proof)
+  const match = seller ? refunds.find((event) => sameAddress(event.fields?.depositor, seller)) : refunds[0]
+  return match?.fields?.depositor ?? null
+}
+
+/**
+ * True when a race-loser refund is evidenced for a seller other than the
+ * winner. Used for neutral, third-person copy — never for a viewer's own loss.
+ */
+export function isRaceLoserRefund(order?: Order | null, proof?: EvidenceProof | null): boolean {
+  if (refundReasonKey(order?.refundReason) !== 'race_loser') return false
+  const loser = assetRefundSeller(proof)
+  if (!loser) return false
+  const winner = order?.winner
+  return !winner || isZeroAddress(winner) || !sameAddress(loser, winner)
+}
+
+/**
+ * Gather the refund evidence available to a given view. `seller` is the
+ * seller/viewer whose leg is displayed; without it no asset-level claim is
+ * made, so a stale race reason cannot be asserted for a buyer or watcher.
+ */
 export function refundEvidence(
   order?: Order | null,
-  proof?: Pick<ProofData, 'paymentRefunded' | 'assetRefunded'> | null,
-  legs?: { payment?: Pick<Leg, 'state'> | null; asset?: Pick<Leg, 'state'> | null } | null,
+  proof?: EvidenceProof | null,
+  legs?: { payment?: Partial<EvidenceLeg> | null; asset?: Partial<EvidenceLeg> | null } | null,
+  seller?: string | null,
 ): RefundEvidence {
   const cancelled = refundReasonKey(order?.refundReason) === 'cancelled'
+  const refunds = assetRefundEvents(proof)
+  const assetRefund = seller
+    ? refunds.find((event) => sameAddress(event.fields?.depositor, seller))
+    : undefined
+  const assetLeg = legs?.asset
   return {
     decision: !!order?.refundRequested || (cancelled && !!order?.invalid),
     paymentHash: !!proof?.paymentRefunded?.txHash,
-    assetHash: !!proof?.assetRefunded?.txHash,
+    assetHash: !!assetRefund?.txHash,
     paymentLegRefunded: legs?.payment?.state === 3n,
-    assetLegRefunded: legs?.asset?.state === 3n,
+    assetLegRefunded: !!seller && !!assetLeg && assetLeg.state === 3n
+      && sameAddress(assetLeg.depositor, seller),
   }
 }
 
@@ -297,6 +341,25 @@ export function displayRefundReason(
  */
 export type PillStatus = OrderStatus | 'OPEN' | 'CANCELLED'
 
+/**
+ * Wire the presentation variants into the real callers. An unmatched zero-seller
+ * order is OPEN, a cancelled refund reads CANCELLED, and INVALID comes from the
+ * invalid reason/flag via `deriveStatus`. No pill repeats its own label as a
+ * cause ("Invalid · Invalid", "Cancelled · Cancelled").
+ */
+export function pillStatus(status: PillStatus, order?: Order | null): PillStatus {
+  if (
+    status === 'AWAITING_PAYMENT' && isOpenOrder(order)
+    && !order?.paymentSeen && !order?.assetSeen
+  ) return 'OPEN'
+  if (
+    refundReasonKey(order?.refundReason) === 'cancelled'
+    && (status === 'REFUNDED' || status === 'EXPIRED'
+      || status === 'REFUND_PENDING' || status === 'REFUND_STALLED')
+  ) return 'CANCELLED'
+  return status
+}
+
 /** Combined tooltip copy for a status pill with an evidenced refund cause. */
 export function statusTooltip(
   status: PillStatus,
@@ -307,7 +370,7 @@ export function statusTooltip(
   const cause = refundReasonLabel(shown)
   const detail = refundReasonSentence(shown)
   const base = STATUS_LABEL[status]
-  if (!cause || !detail) return base
+  if (!cause || !detail || cause.toLowerCase() === base.toLowerCase()) return base
   return `${base} · ${cause} — ${detail}`
 }
 

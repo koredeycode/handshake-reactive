@@ -37,13 +37,16 @@ export function deriveApiStatus(row: ApiOrderRow): string {
   // the client pill (and SSE counts) for that order. This mirrors the backend's
   // `allLegsClosed()` exactly.
   const allClosed = !!(row.paymentClosed && row.assetClosed)
-  // API parity: foldEvent persists a reason (race_loser / invalid / late /
-  // expired) without setting `refund_requested`, and the backend's deriveStatus
-  // treats that reason as the refund decision. Combine the decision flags with
-  // the closure flags instead of reading the reason alone or the flag alone.
-  const refundDecision = !!row.refundRequested || !!refundReasonKey(row.refundReason)
+  // API parity: only the order-level decision flag counts. A leg-level reason
+  // (race_loser, late) must never turn a settled race into a refunding order.
+  const refundDecision = !!row.refundRequested
+  // Mirror the backend's seen-leg rule: a leg that was never seen can never
+  // close, so a single-leg expiry must not be stranded in `refunding`.
+  const refundTerminal = refundDecision
+    && (!row.paymentSeen || row.paymentClosed)
+    && (!row.assetSeen || row.assetClosed)
   if (allClosed && row.settleRequested) return 'settled'
-  if (allClosed && refundDecision) return 'refunded'
+  if (refundTerminal) return 'refunded'
   if (row.settleRequested) return 'settling'
   if (refundDecision) return 'refunding'
   if (row.paymentSeen && row.assetSeen) return 'bothLocked'
@@ -118,14 +121,22 @@ export function patchApiOrder(
         case 'ASSET_SEEN': next.assetSeen = true; break
         case 'WINNER': break
         case 'SETTLE_REQUESTED':
-          if (next.status !== 'refunded' && next.status !== 'cancelled') next.settleRequested = true
+          if (next.status !== 'refunded' && next.status !== 'cancelled') {
+            next.settleRequested = true
+            // A settle decision supersedes any earlier refund cause.
+            next.refundReason = null
+          }
           break
         case 'REFUND_REQUESTED': if (!next.settleRequested) next.refundRequested = true; break
         case 'EXPIRED':
         case 'INVALID':
         case 'LATE_REFUND':
-        case 'RACE_LOSER_REFUND':
           if (!next.settleRequested) next.refundRequested = true
+          break
+        // Leg-level only: the losing seller's asset is returned while the
+        // order itself still settles. No order-level refund decision.
+        case 'RACE_LOSER_REFUND':
+          if (!next.settleRequested) next.refundReason = 'race_loser'
           break
         case 'PAYMENT_CLOSED': next.paymentClosed = true; break
         case 'ASSET_CLOSED': next.assetClosed = true; break
@@ -166,7 +177,28 @@ export function patchApiOrder(
     }
     case 'callback.requested': {
       const callback = data as unknown as SseCallback
-      if (next.status !== 'refunded' && next.status !== 'cancelled') next.settleRequested = true
+      // A callback frame is not a settlement decision: only the RC's
+      // `order.state SETTLE_REQUESTED` stage sets `settleRequested`. Refund
+      // callbacks reach this fold too, so a blanket assignment here would
+      // strand a legitimate refund in `settling` forever.
+      const fields = data as Record<string, unknown>
+      const args = Array.isArray(fields.args) ? fields.args : []
+      // Mirrors the backend: only a RELEASE callback seeds a request-nonce
+      // floor — the 6-arg asset payload carries it last, the 5-arg payment
+      // payload one slot earlier. Refund callbacks (3 args for payment, 4 for
+      // asset) must not seed a floor, or a legitimate refund would be flagged
+      // as a protocol violation later.
+      if (args.length === 5 || args.length === 6) {
+        const raw = args.length === 6 ? args[5] : args[4]
+        const requestNonce = typeof raw === 'number' && Number.isFinite(raw) ? raw : Number(raw ?? 0) || 0
+        if (requestNonce > 0) {
+          if (args.length === 6) {
+            if (!next.assetRequestNonce) next.assetRequestNonce = requestNonce
+          } else if (!next.paymentRequestNonce) {
+            next.paymentRequestNonce = requestNonce
+          }
+        }
+      }
       next.status = deriveApiStatus(next)
       payload.chainId = callback.chainId
       break
@@ -174,22 +206,41 @@ export function patchApiOrder(
     case 'terminal.release':
     case 'terminal.refund': {
       const terminal = data as unknown as SseTerminal
-      const seller = text(data.seller, ZERO) ?? ZERO
+      // Asset terminals must be keyed by an address: the refund depositor or
+      // the release winner. Falling back to "some asset leg" marks the winner's
+      // leg when a race loser is refunded.
+      const depositor = text(data.depositor, text(data.seller, ZERO)) ?? ZERO
+      // Asset releases are keyed by the winning seller, never by the buyer
+      // (`recipient`), which would mark the wrong leg as the winner's.
+      const winner = text(data.seller, text(data.winner, next.winner ?? undefined)) ?? ZERO
+      const identity = terminal.leg === 'payment'
+        ? undefined
+        : (name === 'terminal.release' ? winner : depositor)
       const index = next.legs.findIndex((leg) =>
-        leg.role === terminal.leg && (terminal.leg === 'payment' || leg.seller.toLowerCase() === seller.toLowerCase()),
+        leg.role === terminal.leg
+        && (terminal.leg === 'payment'
+          || (!!identity && identity !== ZERO && leg.seller.toLowerCase() === identity.toLowerCase())),
       )
       if (name === 'terminal.release') {
         if (index >= 0) next.legs[index] = { ...next.legs[index]!, state: 'released', nonce: terminal.nonce }
         if (terminal.leg === 'payment') next.paymentClosed = true
         else {
           next.assetClosed = true
-          if (seller !== ZERO) next.winner = seller
+          if (winner !== ZERO) next.winner = winner
         }
       } else {
+        // A terminal refund updates that leg's evidence and closes THAT leg,
+        // mirroring the backend fold. Never close the other leg: a race loser's
+        // asset refund must not close the winner's asset leg, and a real
+        // REFUND_REQUESTED decision remains the only order-level refund cause.
         if (index >= 0) next.legs[index] = { ...next.legs[index]!, state: 'refunded', nonce: terminal.nonce }
-        if (terminal.leg === 'payment') next.paymentClosed = true
-        else next.assetClosed = true
-        next.refundRequested = true
+        const expectedRaceLoser = !!next.settleRequested && terminal.leg === 'asset'
+          && !!next.winner && next.winner !== ZERO && depositor !== ZERO
+          && depositor.toLowerCase() !== next.winner.toLowerCase()
+        if (!expectedRaceLoser) {
+          if (terminal.leg === 'payment') next.paymentClosed = true
+          else next.assetClosed = true
+        }
       }
       next.status = deriveApiStatus(next)
       if (next.status === 'settled') next.settleRequested = true

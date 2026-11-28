@@ -55,7 +55,7 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
   const config = useConfig()
   const { address } = useAccount()
   const { data: order, isLoading, isError, refetch: refetchOrder } = useOrder(orderId)
-  const proof = useProof(orderId)
+  const proof = useProof(orderId, order)
   const liveStatus = useOrderStatus(order)
   const { lastEventAt } = useRealtime()
   const open = isOpenOrder(order)
@@ -134,10 +134,14 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
 
   const status = liveStatus ?? deriveStatus(order, now)
   const reason = order.refundReason
+  // A race order's asset refund belongs to a losing seller, not the displayed
+  // winner's leg. Keep the depositor for seller-scoped LegCard copy.
+  const assetRefundDepositor = proof.data?.raceLoserRefund?.fields?.depositor
+    ?? proof.data?.assetRefunded?.fields?.depositor ?? null
   const shownReason = displayRefundReason(reason, refundEvidence(order, proof.data, {
     payment: paymentLeg.data,
     asset: assetLeg.data,
-  }))
+  }, address))
   const canRetry = canRetrySettlement(order)
   // Future-only: on-chain eligibility is necessary but NOT sufficient. The
   // VITE_EXPIRE_ENABLED flag plus a non-live RC address must both hold before a
@@ -154,7 +158,7 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
   const assetSymbol = assetToken.symbol
   const paymentDecimals = paymentToken.decimals
   const assetDecimals = assetToken.decimals
-  const caseDetails = buildCaseDetailsText(String(orderId), order, proof.data, chainKeys)
+  const caseDetails = buildCaseDetailsText(String(orderId), order, proof.data, chainKeys, address)
   const proofMarkdown = buildProofMarkdown(orderId, order, proof.data, chainKeys)
 
   return (
@@ -175,6 +179,7 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
               order={order}
               proof={proof.data}
               legs={{ payment: paymentLeg.data, asset: assetLeg.data }}
+              live
             />
             <Button size="sm" icon={<RefreshCw {...icon} />} onClick={refresh}>Refresh</Button>
             <CopyButton text={proofMarkdown} label="Copy proof bundle" />
@@ -337,7 +342,7 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
               <dd className="tnum mt-1 break-all font-mono text-[11px] text-ink-700">{order.termsHash ?? '—'}</dd>
             </div>
             <div>
-              <dt className="text-[11px] text-ink-400">Last action</dt>
+              <dt className="text-[11px] text-ink-400">Index updated</dt>
               <dd className="tnum mt-1 font-mono text-xs text-ink-700">{formatTimestamp(order.lastActionTimestamp)}</dd>
             </div>
             <div>
@@ -348,7 +353,7 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
         </details>
       </Panel>
 
-      <HopTimeline order={order} proof={proof.data} reason={reason} />
+      <HopTimeline order={order} proof={proof.data} reason={reason} viewer={address} />
 
       <div className="grid gap-6 xl:grid-cols-2">
         <LegCard
@@ -368,6 +373,7 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
           refresh={refresh}
           reason={reason}
           refundTxHash={proof.data?.assetRefunded?.txHash}
+          refundDepositor={assetRefundDepositor}
         />
       </div>
 

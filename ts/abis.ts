@@ -44,7 +44,7 @@ const orderGetter = {
         { name: 'nonce', type: 'uint64' },
         { name: 'lastActionTimestamp', type: 'uint256' },
         { name: 'winner', type: 'address' },
-        { name: 'assetLockCount', type: 'uint8' },
+        { name: 'assetLockCount', type: 'uint256' },
         { name: 'paymentRequestNonce', type: 'uint64' },
         { name: 'assetRequestNonce', type: 'uint64' },
         { name: 'venue', type: 'tuple', components: venueComponents },

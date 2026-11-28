@@ -138,6 +138,10 @@ export default function ConfirmModal({
                 This token cannot be changed once locked. Its address, decimals and amounts are bound into the order's
                 terms hash — verify the contract before signing.
               </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-ink-700">
+                Outbound fee-on-transfer tokens can permanently strand a locked leg: if the escrow receives less than
+                it sends when releasing or refunding, that leg may never close and cannot be rescued.
+              </p>
               {risks.map((risk, index) => (
                 <div key={`${risk.address ?? 'token'}-${index}`} className="mt-2 border-t border-warn/20 pt-2 text-[10px] leading-relaxed text-ink-500">
                   {risk.address && <p className="tnum break-all font-mono text-ink-700">{risk.address}</p>}

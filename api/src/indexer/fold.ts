@@ -142,14 +142,82 @@ function notify(
   notifications.push({ wallet: wallet.toLowerCase(), kind, title, body, orderId });
 }
 
+/**
+ * Publish the single terminal refund frame once, whichever event established
+ * it: a stage may close the last seen leg, or a terminal refund event may
+ * arrive before its `*_CLOSED` stage (the common expiry ordering). `refundedAt`
+ * guards replays inside one fold; the previous-status guard covers rows
+ * restored from the DB, where the timestamp lives in the outbox payload rather
+ * than a column (see `stateFromRow`). Mirrors `finalizeSettlement`.
+ */
+function finalizeRefund(
+  state: FoldOrderState,
+  drafts: OutboxDraft[],
+  notifications: NotificationDraft[],
+  iso: string,
+  previousStatus: string,
+): void {
+  if (previousStatus === 'refunded' || state.status !== 'refunded' || state.refundedAt) return;
+  state.refundedAt = iso;
+  drafts.push({
+    type: 'order.refunded',
+    orderId: state.orderId,
+    wallets: walletsFor(state),
+    payload: {
+      orderId: state.orderId,
+      reason: state.refundReason ?? 'expired',
+      refundedAt: state.refundedAt,
+      refundTxHashes: [...state.refundTxHashes],
+    },
+  });
+  notify(notifications, state.buyer, state.orderId, 'refunded', 'Order refunded', 'The order was refunded on-chain.');
+  notify(notifications, state.seller, state.orderId, 'refunded', 'Order refunded', 'The order was refunded on-chain.');
+}
+
+/**
+ * Publish the single terminal settlement frame once, whichever event closed the
+ * last leg: a release, or the origin-chain `PAYMENT_CLOSED`/`ASSET_CLOSED`
+ * stage (which may arrive after both releases). `settledAt` lives on the state,
+ * so replaying later events never sends a duplicate frame or notification.
+ */
+function finalizeSettlement(
+  state: FoldOrderState,
+  drafts: OutboxDraft[],
+  notifications: NotificationDraft[],
+  iso: string,
+): void {
+  if (state.status !== 'settled' || state.settledAt) return;
+  state.settledAt = iso;
+  drafts.push({
+    type: 'order.settled',
+    orderId: state.orderId,
+    wallets: walletsFor(state),
+    payload: {
+      orderId: state.orderId,
+      settledAt: state.settledAt,
+      releaseTxHashes: { payment: state.releaseTxHashes.payment, asset: state.releaseTxHashes.asset },
+    },
+  });
+  notify(notifications, state.buyer, state.orderId, 'settled', 'Order settled', 'Both legs settled successfully.');
+  notify(notifications, state.winner ?? state.seller, state.orderId, 'settled', 'Order settled', 'Both legs settled successfully.');
+}
+
 function deriveStatus(state: FoldOrderState): string {
-  if (state.status === 'settled' || state.status === 'refunded' || state.status === 'cancelled') return state.status;
+  if (state.status === 'settled' || state.status === 'refunded') return state.status;
   const allClosed = allLegsClosed(state);
-  if (allClosed && state.settleRequested) return 'settled';
   // Only an order-level refund decision makes the order refunding/refunded.
   // A leg-level reason such as race_loser must never do that: a winner may
   // still settle the order. This matches the UI's refundRequested derivation.
-  if (allClosed && state.refundRequested) return 'refunded';
+  //
+  // A leg that was never seen can never close: the primary expiry flow locks
+  // payment while the seller never locks, so requiring both closed flags
+  // strands the order in `refunding` forever. Mirror the UI's seen-leg check.
+  const refundTerminal = state.refundRequested
+    && (!state.paymentSeen || state.paymentClosed)
+    && (!state.assetSeen || state.assetClosed);
+  if (allClosed && state.settleRequested) return 'settled';
+  if (refundTerminal) return 'refunded';
+  if (state.status === 'cancelled') return state.status;
   if (state.settleRequested) return 'settling';
   if (state.refundRequested) return 'refunding';
   if (state.paymentSeen && state.assetSeen) return 'bothLocked';
@@ -287,6 +355,7 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
           blockNumber: event.blockNumber,
         },
       });
+      finalizeRefund(state, drafts, notifications, iso, previous.status);
       break;
     }
 
@@ -327,7 +396,12 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
       const seller = text(fields.depositor);
       const counterparty = text(fields.counterparty);
       const chainId = event.chainId;
-      state.seller = seller ?? state.seller;
+      // An open order's on-chain `seller` stays zero. A locker is not the
+      // order seller: the first accepted asset lock establishes the winner.
+      if (seller && seller.toLowerCase() !== ZERO_ADDRESS.toLowerCase()
+        && !state.winner && !state.refundRequested) {
+        state.winner = seller;
+      }
       state.assetToken = text(fields.token) ?? state.assetToken;
       state.assetAmount = text(fields.amount) ?? state.assetAmount;
       state.termsHash = text(fields.termsHash) ?? state.termsHash;
@@ -360,15 +434,22 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
       const functionName = text(fields.functionName) ?? 'unknown';
       const callbackChainId = num(fields.chainId) || event.chainId;
       const payloadArgs: unknown[] = Array.isArray(fields.args) ? fields.args : [];
-      if (!state.settleRequested && state.status !== 'refunded' && state.status !== 'cancelled') {
+      // Only a release callback is settlement intent. A refund callback must
+      // never flip the order to settling or seed a nonce floor, otherwise a
+      // legitimate refund would be flagged as a protocol violation later.
+      const isRelease = functionName === 'release' || functionName.startsWith('release(');
+      if (isRelease && state.status !== 'refunded' && state.status !== 'cancelled') {
         state.settleRequested = true;
-        if (functionName.startsWith('release')) {
-          if (payloadArgs.length >= 6) state.assetRequestNonce = num(payloadArgs[5]);
-          else state.paymentRequestNonce = num(payloadArgs[4]);
-        } else if (payloadArgs.length >= 4) {
-          state.assetRequestNonce = num(payloadArgs[3]);
-        } else {
-          state.paymentRequestNonce = num(payloadArgs[2]);
+        const requestNonce = payloadArgs.length >= 6 ? num(payloadArgs[5]) : num(payloadArgs[4]);
+        // First requested nonce is the per-leg floor. A successful retry at a
+        // higher nonce is valid; only nonces below the floor (or above the
+        // known protocol nonce) are stale.
+        if (requestNonce > 0) {
+          if (payloadArgs.length >= 6) {
+            if (!state.assetRequestNonce) state.assetRequestNonce = requestNonce;
+          } else if (!state.paymentRequestNonce) {
+            state.paymentRequestNonce = requestNonce;
+          }
         }
       }
       state.status = deriveStatus(state);
@@ -387,25 +468,46 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
       const seller = text(fields.seller);
       const recipient = text(fields.recipient);
       const nonce = num(fields.nonce);
-      const requestNonce = role === 'payment' ? state.paymentRequestNonce : state.assetRequestNonce;
-      const staleNonce = requestNonce > 0 && nonce !== requestNonce;
+      const floor = role === 'payment' ? state.paymentRequestNonce : state.assetRequestNonce;
+      // The contract accepts [floor, protocol nonce]: a successful retry at a
+      // higher nonce is not stale.
+      const staleNonce = (floor > 0 && nonce < floor) || (state.nonce > 0 && nonce > state.nonce);
+      const winner = state.winner?.toLowerCase();
+      const buyer = state.buyer?.toLowerCase();
+      const recipientKey = recipient?.toLowerCase();
+      // Only the ASSET leg pays the buyer. The PAYMENT leg pays the named seller
+      // (or the winner of an open order) — see `_requestSettle` in
+      // HandshakeReactive.sol — so gating it on `recipient === buyer` strands
+      // every real settlement in `settling`. Close the single payment leg by
+      // role + valid nonce; keep the buyer check on the asset leg only.
+      const releaseApplies = !staleNonce
+        && (role === 'payment' || !recipientKey || !buyer || recipientKey === buyer);
+      // Asset releases pay the buyer from the winner's leg. AssetRefunded has
+      // no seller field, so never fall back to the first asset leg here.
       const leg = role === 'payment'
         ? state.legs.find((item) => item.role === 'payment')
-        : state.legs.find((item) => item.role === 'asset' && (!seller || item.seller.toLowerCase() === seller.toLowerCase()));
-      if (!staleNonce && leg) {
+        : state.legs.find((item) => {
+            if (item.role !== 'asset') return false;
+            if (winner && item.seller.toLowerCase() !== winner) return false;
+            if (buyer && recipientKey && recipientKey !== buyer) return false;
+            if (recipientKey && item.counterparty.toLowerCase() !== recipientKey) return false;
+            return true;
+          });
+      if (releaseApplies && leg) {
         leg.state = 'released';
         leg.nonce = nonce;
       }
       if (role === 'payment') {
-        state.paymentClosed = state.paymentClosed || !staleNonce;
+        state.paymentClosed = state.paymentClosed || releaseApplies;
         state.releaseTxHashes.payment = event.txHash;
       } else {
-        state.assetClosed = state.assetClosed || !staleNonce;
+        state.assetClosed = state.assetClosed || releaseApplies;
         state.releaseTxHashes.asset = event.txHash;
-        if (seller) state.winner = seller;
+        // Keep a winner learned from the first asset lock; only fall back to
+        // the terminal seller for legacy rows that never indexed that lock.
+        if (seller && !state.winner) state.winner = seller;
       }
       state.status = deriveStatus(state);
-      if (state.status === 'settled' && !state.settledAt) state.settledAt = iso;
       drafts.push({
         type: 'terminal.release', orderId, wallets: walletsFor(state, [recipient, seller]),
         payload: {
@@ -414,17 +516,6 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
         },
       });
       addBalance(drafts, recipient ?? leg?.counterparty, leg?.token, event.chainId, 'release', event.txHash);
-      if (state.status === 'settled' && !previous.settledAt) {
-        drafts.push({
-          type: 'order.settled', orderId, wallets: walletsFor(state),
-          payload: {
-            orderId, settledAt: state.settledAt ?? iso,
-            releaseTxHashes: { payment: state.releaseTxHashes.payment, asset: state.releaseTxHashes.asset },
-          },
-        });
-        notify(notifications, state.buyer, orderId, 'settled', 'Order settled', 'Both legs settled successfully.');
-        notify(notifications, state.winner ?? state.seller, orderId, 'settled', 'Order settled', 'Both legs settled successfully.');
-      }
       break;
     }
 
@@ -432,8 +523,20 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
       const role = fields.role === 'asset' ? 'asset' : 'payment';
       const seller = text(fields.seller);
       const depositor = text(fields.depositor);
-      if (state.settleRequested) {
-        // settleRequested is terminal: never apply a refund on top of it.
+      // AssetRefunded carries only the failed seller as `depositor`; a payment
+      // refund belongs to the single (zero-seller) payment leg.
+      const failedSeller = role === 'asset' ? (depositor ?? seller) : seller;
+      const failedSellerKey = failedSeller?.toLowerCase();
+      const winner = state.winner?.toLowerCase();
+      // The contract intentionally refunds a late race loser after a settle
+      // decision. Record the leg-level event, but do not escalate it to an
+      // order-level refund or touch the winner's closure flags.
+      const expectedRaceLoser = Boolean(state.settleRequested)
+        && role === 'asset' && Boolean(winner) && Boolean(failedSellerKey)
+        && failedSellerKey !== winner;
+      if (state.settleRequested && !expectedRaceLoser) {
+        // settleRequested is terminal: a payment or winning-leg refund on top
+        // of it is a real protocol violation.
         const violation = `refund after SETTLE_REQUESTED (${event.txHash}:${event.logIndex})`;
         state.protocolViolation = state.protocolViolation ?? violation;
         drafts.push({
@@ -447,36 +550,33 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
       }
       const leg = role === 'payment'
         ? state.legs.find((item) => item.role === 'payment')
-        : state.legs.find((item) => item.role === 'asset' && (!seller || item.seller.toLowerCase() === seller.toLowerCase()));
+        : state.legs.find((item) => item.role === 'asset'
+            && (!failedSellerKey || item.seller.toLowerCase() === failedSellerKey));
       if (leg) {
         leg.state = 'refunded';
         leg.nonce = num(fields.nonce);
       }
       state.refundTxHashes.push(event.txHash);
-      // Last-resort fallback only: ?? never replaces a real stage reason
-      // (late/race_loser/cancelled/...) with the generic 'expired'.
-      state.refundReason = state.refundReason ?? 'expired';
+      if (!expectedRaceLoser) {
+        // A terminal refund closes its own leg, so a single-leg refund is
+        // terminal even before the RC's `*_CLOSED` stage is indexed.
+        if (role === 'payment') state.paymentClosed = true;
+        else state.assetClosed = true;
+        // Last-resort fallback only: ?? never replaces a real stage reason
+        // (late/race_loser/cancelled/...) with the generic 'expired'.
+        state.refundReason = state.refundReason ?? 'expired';
+      }
       state.status = deriveStatus(state);
-      if (state.status === 'refunded' && !state.refundedAt) state.refundedAt = iso;
       drafts.push({
         type: 'terminal.refund', orderId, wallets: walletsFor(state, [depositor, seller]),
         payload: {
           orderId, leg: role, seller, depositor, amount: fields.amount, nonce: num(fields.nonce),
           chainId: event.chainId, txHash: event.txHash,
+          ...(expectedRaceLoser ? { raceLoser: true } : {}),
         },
       });
       addBalance(drafts, depositor ?? leg?.counterparty, leg?.token, event.chainId, 'refund', event.txHash);
-      if (state.status === 'refunded' && !previous.refundedAt) {
-        drafts.push({
-          type: 'order.refunded', orderId, wallets: walletsFor(state),
-          payload: {
-            orderId, reason: state.refundReason, refundedAt: state.refundedAt ?? iso,
-            refundTxHashes: state.refundTxHashes,
-          },
-        });
-        notify(notifications, state.buyer, orderId, 'refunded', 'Order refunded', 'The order was refunded on-chain.');
-        notify(notifications, state.seller, orderId, 'refunded', 'Order refunded', 'The order was refunded on-chain.');
-      }
+      finalizeRefund(state, drafts, notifications, iso, previous.status);
       break;
     }
 
@@ -485,6 +585,12 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
       return { state, drafts, notifications, changed: false };
   }
 
+  // Settlement can become terminal on any closure event, not just a release:
+  // a `PAYMENT_CLOSED`/`ASSET_CLOSED` stage may be the last leg to close, and
+  // `SETTLE_REQUESTED` may arrive after both stages. `settledAt` guards replays
+  // inside one fold; the previous-status guard covers rows restored from the
+  // DB, where the timestamp lives in the outbox payload rather than a column.
+  if (previous.status !== 'settled') finalizeSettlement(state, drafts, notifications, iso);
   return { state, drafts, notifications, changed: true };
 }
 
@@ -535,11 +641,11 @@ export function stateFromRow(row: {
     paymentRequestNonce: row.paymentRequestNonce,
     assetRequestNonce: row.assetRequestNonce,
     protocolViolation: row.protocolViolation ?? undefined,
-    // Historical rows have a blank reason until replay. The persisted reason
-    // always wins: the fallback is only for legacy refunded rows with no
-    // stored reason and must never overwrite a true stage reason with 'expired'.
-    refundReason: parseRefundReason(row.refundReason)
-      ?? (row.status === 'refunded' ? 'expired' : undefined),
+    // Historical rows have a blank reason until replay: leave it unknown
+    // (neutral "Refunded") rather than inventing 'expired'. `??` only guards
+    // against a persisted reason being replaced; parseRefundReason already
+    // keeps the real value when one is present.
+    refundReason: parseRefundReason(row.refundReason) ?? undefined,
     // Timestamp columns are order-level; terminal timestamps are carried in the
     // corresponding outbox payloads, not duplicated on the orders row.
     settledAt: undefined,

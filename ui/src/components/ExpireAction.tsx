@@ -49,6 +49,9 @@ export default function ExpireAction({ order, orderId }: { order: Order; orderId
   const decisionReflected = Boolean(
     liveOrder?.refundRequested || liveOrder?.expired || order.refundRequested || order.expired,
   )
+  // An empty order has no escrow callbacks to wait for.
+  const noFundsLocked = !order.paymentSeen && !order.assetSeen
+    && !order.paymentClosed && !order.assetClosed
   const cooldown = expireCooldownRemaining(order, now)
   const busy = isPending || awaitingIndex
 
@@ -92,7 +95,9 @@ export default function ExpireAction({ order, orderId }: { order: Order; orderId
   if (decisionReflected) {
     return (
       <span role="status" className="text-[11px] leading-relaxed text-ink-500">
-        Refund requested on-chain — awaiting escrow callbacks. This is not a guaranteed refund; watch the order status for the result.
+        {noFundsLocked
+          ? 'No funds were locked; nothing to refund.'
+          : 'Refund requested on-chain — awaiting escrow callbacks. This is not a guaranteed refund; watch the order status for the result.'}
       </span>
     )
   }

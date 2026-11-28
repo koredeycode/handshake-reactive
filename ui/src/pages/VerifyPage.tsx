@@ -68,7 +68,7 @@ function VerifyDetail({ orderId }: { orderId: Hex }) {
   const tx = params.get('tx')
   const orderQuery = useOrder(orderId)
   const order = orderQuery.data
-  const proof = useProof(orderId).data
+  const proof = useProof(orderId, order).data
   const status = useOrderStatus(order)
   const is404 = orderQuery.error instanceof ApiError && orderQuery.error.status === 404
   const notFound = !orderQuery.isLoading && !order
@@ -119,7 +119,7 @@ function VerifyDetail({ orderId }: { orderId: Hex }) {
 
   return (
     <div className="space-y-6">
-      <Panel title={`Order ${truncate(orderId, 12, 8)}`} subtitle="Terms read from the single reactive contract" action={status && <StatusPill status={status} reason={order?.refundReason} order={order} proof={proof} />}>
+      <Panel title={`Order ${truncate(orderId, 12, 8)}`} subtitle="Terms read from the single reactive contract" action={status && <StatusPill status={status} reason={order?.refundReason} order={order} proof={proof} publicView live />}>
         <TradeTicket
           pay={{
             symbol: paymentToken.symbol,
@@ -160,13 +160,13 @@ function VerifyDetail({ orderId }: { orderId: Hex }) {
         {order && (
           <details className="mt-3 border-t border-line pt-3">
             <summary className="cursor-pointer text-[11px] font-medium text-ink-500">
-              Advanced · nonces and last action
+              Advanced · nonces and index update
             </summary>
             <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <Metric label="Order nonce" value={order.nonce.toString()} />
               <Metric label="Payment request nonce" value={order.paymentRequestNonce.toString()} />
               <Metric label="Asset request nonce" value={order.assetRequestNonce.toString()} />
-              <Metric label="Last action" value={formatTimestamp(order.lastActionTimestamp)} />
+              <Metric label="Index updated" value={formatTimestamp(order.lastActionTimestamp)} />
             </div>
           </details>
         )}
@@ -181,7 +181,7 @@ function VerifyDetail({ orderId }: { orderId: Hex }) {
         </div>
       </div>
 
-      <HopTimeline order={order} proof={proof} reason={order?.refundReason} />
+      <HopTimeline order={order} proof={proof} reason={order?.refundReason} publicView />
 
       <RawEventsPanel orderId={orderId} />
       <TraderGuide />

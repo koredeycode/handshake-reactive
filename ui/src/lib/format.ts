@@ -39,6 +39,12 @@ export function isZeroAddress(value?: string | null): boolean {
   return !value || value.toLowerCase() === ZERO_ADDRESS
 }
 
+/** Case-insensitive address equality, for seller/depositor-scoped evidence. */
+export function sameAddress(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
 /** Show a neutral placeholder only for API-null fields, never for a real zero. */
 export function dashIfMissing(missing: boolean | undefined, value: string): string {
   return missing ? '—' : value

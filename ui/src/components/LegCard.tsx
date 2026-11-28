@@ -3,7 +3,7 @@ import { useAccount, usePublicClient, useWriteContract } from 'wagmi'
 import type { Address, Hex } from 'viem'
 import { CHAIN_IDS, CHAIN_LABELS, addressUrl } from '../lib/chains'
 import { assetEscrowAbi, erc20Abi, paymentEscrowAbi } from '../lib/contracts'
-import { formatAmount, formatDeadline, isZeroAddress, truncate, ZERO_ADDRESS } from '../lib/format'
+import { formatAmount, formatDeadline, isZeroAddress, sameAddress, truncate, ZERO_ADDRESS } from '../lib/format'
 import { logClient } from '../lib/logs'
 import { useAllowance, useErc20Balance, type LegKind } from '../lib/queries'
 import { displayRefundReason, isOpenOrder, refundEvidence, refundReasonKey } from '../lib/status'
@@ -30,6 +30,7 @@ export default function LegCard({
   refresh,
   reason,
   refundTxHash,
+  refundDepositor,
 }: {
   kind: LegKind
   order: Order
@@ -38,6 +39,8 @@ export default function LegCard({
   refresh: () => void
   reason?: string | null
   refundTxHash?: string
+  /** Depositor of the observed asset refund, for seller-scoped race copy. */
+  refundDepositor?: string | null
 }) {
   const { address } = useAccount()
   const { writeContractAsync, isPending } = useWriteContract()
@@ -78,13 +81,19 @@ export default function LegCard({
   const termsHash = computeTermsHash(order)
   const termsMismatch = !!leg && leg.termsHash?.toLowerCase() !== termsHash.toLowerCase()
   const winnerKnown = !!order.winner && !isZeroAddress(order.winner)
-  const evidence = refundEvidence(order, null, isPayment ? { payment: leg } : { asset: leg })
+  const evidence = refundEvidence(order, null, isPayment ? { payment: leg } : { asset: leg }, address)
   if (refundTxHash) {
     if (isPayment) evidence.paymentHash = true
-    else evidence.assetHash = true
+    // An asset refund only belongs to this viewer when it refunded their leg.
+    else if (!refundDepositor || sameAddress(refundDepositor, address)) evidence.assetHash = true
   }
   const reasonKey = refundReasonKey(displayRefundReason(reason, evidence))
-  const refundHash = refundTxHash ?? (leg?.state === 3n ? leg.txHash : undefined)
+  // Only a connected loser seller sees the second-person race notice. The
+  // winner's leg (shown on race orders) must never claim the loser's refund.
+  const raceLoserLeg = !isPayment && reasonKey === 'race_loser'
+    && !!address && !!refundDepositor && sameAddress(address, refundDepositor)
+  // `leg.txHash` is the LOCK transaction. Never present it as a refund.
+  const refundHash = refundTxHash
   const counterpartyLabel = open && isPayment
     ? winnerKnown
       ? truncate(order.winner, 8, 6)
@@ -262,7 +271,7 @@ export default function LegCard({
         <p role="alert" className="mt-5 rounded-xl border border-bad/25 bg-bad-soft px-3 py-2 text-xs text-bad">{error}</p>
       )}
 
-      {!isPayment && reasonKey === 'race_loser' && (
+      {raceLoserLeg && (
         <Notice className="mt-5" title="Another seller locked first">
           <span>
             You did not win this open order. Your tASSET was returned automatically on {CHAIN_LABELS[chainKey]}.

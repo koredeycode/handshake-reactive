@@ -26,7 +26,7 @@ transactions and settlement proof for the contracts live in
 4 chains over WSS ──one raw eth_subscribe("logs") per chain──▶ indexer
                                                                │ decode + fold + dedupe
                                                                │ (cron heartbeat excluded: liveness only,
-                                                               │  never stored; Cron10 today → Cron100 after cutover)
+                                                               │  never stored; dual-read Cron10 + Cron100 until cutover)
                                                                ▼
                                            Supabase (orders, legs, events, outbox,
                                            tokens, wallet cache, keeper tables)
@@ -49,12 +49,17 @@ transactions and settlement proof for the contracts live in
 - Event inserts, order/leg folding and outbox rows commit in **one transaction**;
   the typed in-process bus (`api/src/lib/bus.ts`) publishes only after commit.
   Reorged logs are marked removed and affected orders are rebuilt from surviving
-  events, after which clients receive a `resync` frame. `Cron10` ticks are
-  liveness-only today: they update indexer status and metrics but are not stored
-  as event rows, published or folded into orders. **FUTURE (plan only):** after
-  the cutover `Cron100` ticks play the same liveness-only role. Foreign
-  `CallbackRequest` logs (subscriber other than our reactive contract) are
-  ignored, and events for an unknown order are never folded unless they are
+  events, after which clients receive a `resync` frame. **TEMPORARY DUAL READ:**
+  both `Cron10` (what the live RC still emits) and `Cron100` (future RC) ticks
+  are liveness-only: either updates indexer status and metrics but is never
+  stored as an event row, published to the bus or folded into an order. Both
+  topic0s are in the Lasna subscription/getLogs filter and both decode to the
+  `heartbeat` SSE name. The new RC ignores `Cron10` itself; dual read exists
+  only to keep liveness across the cutover and can be removed afterwards.
+  Foreign `CallbackRequest` logs are filtered by topic2 (`contract_`, the
+  requesting RC), **not** topic3 (`subscriber_`): a live receipt showed topic3
+  holds the escrow/token destination, so filtering on it dropped all of our own
+  callbacks. Events for an unknown order are never folded unless they are
   `OrderStateChanged("CREATED")` or — **FUTURE (plan only)** — an origin lock
   (`PaymentLocked`/`AssetLocked`) whose terms were successfully hydrated from
   the RC; a lock with failed hydration stays an audit row and only repairs its
@@ -79,6 +84,8 @@ set -a && . ./api/.env && set +a      # REQUIRED: tsx does not auto-load .env
 npm run dev --prefix api              # API + indexer on :8080
 npm run typecheck --prefix api
 npm run build --prefix api
+npm test --prefix api              # fold regressions (CI runs this too)
+npx tsx api/src/indexer/decode.test.ts  # decoder regressions (no DB/RPC needed)
 ```
 
 **Always run the app locally before a Fly deploy.** The `set -a` export above is

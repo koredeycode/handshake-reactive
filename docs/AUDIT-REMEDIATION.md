@@ -178,9 +178,21 @@ sweep inspection were NOT adopted — they would weaken our terminal-settlement 
 - Q-3 system-contract replay behavior (external verification required).
 - Testnet-only scope; no mainnet path.
 - `api/**` pushes to `main` auto-deploy to Fly without an approval gate (deliberately
-  unchanged here).
-- Node 20 deprecation warning in the UI CI job (left unchanged; separate future change).
-- Unpinned solc in `foundry.toml`/CI (reproducibility relies on the local toolchain).
+  unchanged); the pre-cutover API now dual-reads Cron10 **and** Cron100 so that merge
+  alone does not drop live liveness.
+- CI actions are SHA-pinned; UI CI runs Node 24; `foundry.toml` pins solc 0.8.30.
 - Cron100 labels in prepared UI source while live is Cron10; qualified in copy, but
   operators must not read dev panels as current behavior until cutover.
 - F-01/F-02/F-03 fixed but not fork-rehearsed or scale-tested at production load.
+- **Accepted from the PR #48 re-review (runbook decision #17):**
+  - A pruned order's venue is frozen for 30 days after its deadline to keep escrow
+    metadata available for late/reannounced locks. After that window an owner venue
+    swap could strand a very late lock — do not swap venues before the grace expires.
+  - `reannounce` spam is bounded to one refund callback per leg/seller per 30 seconds,
+    but can repeat at that rate indefinitely; accepted for testnet.
+  - Outbound fee-on-transfer tokens can permanently strand a locked leg because a
+    settlement decision is terminal; explicitly unsupported and warned in the UI.
+  - Historical `refund_reason` is blank until replay; old refunded rows render a
+    neutral reason rather than a fabricated cause.
+  - Newly cancelled rows persist status `refunded` with reason `cancelled`; queries by
+    `status=cancelled` rely on the reason field for historical compatibility.

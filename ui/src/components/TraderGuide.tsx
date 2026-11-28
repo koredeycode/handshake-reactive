@@ -67,8 +67,8 @@ export default function TraderGuide({ defaultOpen = false }: { defaultOpen?: boo
             <ul className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-ink-500">
               <li>• Both locks → decision: normally seconds after the second lock is indexed.</li>
               <li>• Decision → release: typically 1–2 seconds; one chain can update slightly before the other.</li>
-              <li>• Deadline refunds, live today: Cron10 sweeps about every 10 seconds, plus backlog.</li>
-              <li>• After the Cron100 cutover (prepared, not live): roughly one ~2 minute tick, up to 8 orders per tick.</li>
+              <li>• Deadline refunds before the Cron100 cutover (pre-cutover only): Cron10 sweeps about every 10 seconds, plus backlog.</li>
+              <li>• After the Cron100 cutover (prepared, not live yet): roughly one ~2 minute tick, up to 8 orders per tick.</li>
               <li>• The public view can lag up to ~60 seconds behind the chains. Refresh before escalating.</li>
             </ul>
           </div>
@@ -88,8 +88,9 @@ export default function TraderGuide({ defaultOpen = false }: { defaultOpen?: boo
               </li>
               <li>
                 <span className="font-medium text-ink-700">You lost an open-order race.</span> The first valid asset lock
-                wins; later sellers are refunded automatically. Today that looks like a plain “Refunded” pill — check the
-                winner on the order detail to confirm another seller took it.
+                wins; later sellers are refunded automatically. Only the losing seller sees “Lost race” on their own
+                detail view; the winner and the public tracker see a neutral “Seller X lost the race; asset refunded”
+                note. Check the settlement trail for the losing seller and the real refund hash.
               </li>
               <li>
                 <span className="font-medium text-ink-700">Stalled past the deadline with no decision.</span> Refresh the
@@ -100,6 +101,11 @@ export default function TraderGuide({ defaultOpen = false }: { defaultOpen?: boo
                 <span className="font-medium text-ink-700">The operator cannot rescue locked funds.</span> The owner
                 rescue functions planned with Cron100 can recover only mistaken transfers or dust — never a locked leg.
                 Never send tokens directly to an escrow or to the reactive contract.
+              </li>
+              <li>
+                <span className="font-medium text-ink-700">Outbound fee-on-transfer tokens.</span> A token that takes a
+                fee when the escrow sends funds can make a settled leg impossible to release or refund, permanently
+                stranding the locked amount. Verify the token contract before signing a lock.
               </li>
             </ul>
           </div>

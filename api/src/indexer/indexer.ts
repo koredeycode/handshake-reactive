@@ -85,25 +85,34 @@ function isRangeError(error: unknown): boolean {
 
 /**
  * CallbackRequest is emitted by the system contract for every subscriber, not
- * just ours. The payload's orderId belongs to the subscriber that requested it,
- * so a foreign subscriber must never become one of our orders.
+ * just ours. The payload's orderId belongs to the requester, so a foreign
+ * callback must never become one of our orders.
+ *
+ * LIVE OBSERVED FACT (cast receipt on SETTLE_REQUESTED 0x9517d68d…):
+ * CallbackRequest(uint256,address,address,uint8,bytes) puts the RC in topic2
+ * (`contract_`) and the escrow/token callback destination in topic3
+ * (`subscriber_`). Comparing topic3 to the RC dropped every one of our own
+ * callback requests, so filter on `contract` (= topic2) instead.
  */
 function isForeignCallback(event: DecodedEvent): boolean {
   if (event.name !== 'callbackRequest') return false;
-  const subscriber = typeof event.fields.subscriber === 'string'
-    ? event.fields.subscriber.toLowerCase()
+  const contract = typeof event.fields.contract === 'string'
+    ? event.fields.contract.toLowerCase()
     : undefined;
-  return subscriber !== REACTIVE_CONTRACT.toLowerCase();
+  return contract !== REACTIVE_CONTRACT.toLowerCase();
 }
 
 async function handleLog(chain: ChainConfig, raw: RawLog): Promise<void> {
   const event = decodeRawLog(raw, chain.chainId);
   if (!event || isForeignCallback(event)) return;
   try {
-    // Cron100 is a liveness heartbeat, not event history: never persist an
-    // order_events row, publish to the bus or fold it into an order. Ignore
-    // removed cron logs entirely so a reorg cannot corrupt indexer state.
-    if (event.name === 'cron100') {
+    // TEMPORARY dual read: Cron10 is what the LIVE RC emits until cutover;
+    // Cron100 is the future heartbeat. Either one is a liveness signal, not
+    // event history: never persist an order_events row, publish to the bus or
+    // fold it into an order. The NEW RC ignores Cron10 itself; this read is
+    // only for pre-cutover liveness and can be removed after verification.
+    // Ignore removed cron logs entirely so a reorg cannot corrupt indexer state.
+    if (event.name === 'cron10' || event.name === 'cron100') {
       if (event.removed) return;
       await updateIndexerStatus(chain.chainId, 'live', event.blockNumber, event.blockHash);
     } else if (event.removed) {

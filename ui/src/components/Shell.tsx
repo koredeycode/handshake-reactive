@@ -429,7 +429,7 @@ function LiveBanners() {
       )}
       {delayedChains.length > 0 && (
         <Notice title={`Delayed · network — ${chainLabels}`}>
-          Reactive callbacks to {chainLabels} are paused while the reactive contract has outstanding debt. Locked funds remain on-chain; settlement resumes when the network catches up. No action is needed from you.
+          Reactive callbacks are paused while the reactive contract has outstanding debt. Locked funds remain on-chain; settlement resumes when the debt is cleared. No action is needed from you.
         </Notice>
       )}
     </div>

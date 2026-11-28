@@ -120,9 +120,14 @@ export function decodeRawLog(raw: RawLog, chainId: number): DecodedEvent | null 
     case 'paymentRefunded':
     case 'assetRefunded': {
       orderId = str(arg(args, 'orderId', 0));
+      const depositor = str(arg(args, 'depositor', 1));
       fields = {
         orderId,
-        depositor: str(arg(args, 'depositor', 1)),
+        depositor,
+        // The RC's AssetRefunded event has no seller argument, but the depositor
+        // IS the losing seller in a race. Expose it as `seller` so the fold can
+        // close that leg instead of falling back to the first asset leg.
+        ...(name === 'assetRefunded' ? { seller: depositor } : {}),
         amount: asDecimal(arg(args, 'amount', 2)),
         nonce: Number(asDecimal(arg(args, 'nonce', 3))),
         role: escrowRole(chainId, str(raw.address) ?? ''),
@@ -139,10 +144,18 @@ export function decodeRawLog(raw: RawLog, chainId: number): DecodedEvent | null 
       break;
     }
     case 'callbackRequest': {
-      // CallbackRequest(uint256,address,address,uint8,bytes): the subscriber is
-      // topic3. Prefer the decoded name, but fall back to the raw topic so a
-      // future ABI/payload change cannot hide who requested the callback.
+      // CallbackRequest(uint256,address,address,uint8,bytes):
+      //   topic1 = chainId_, topic2 = contract_, topic3 = subscriber_.
+      // LIVE OBSERVED FACT (cast receipt on SETTLE_REQUESTED 0x9517d68d…):
+      //   topic2 (contract_) is the RC (0x037cef…67474) while topic3
+      //   (subscriber_) is the escrow/token (0xa2ea65… / 0xbc2037…), NOT the
+      //   RC. Filtering on topic3 drops every one of our callback requests.
+      // Prefer decoded names, but fall back to the raw topic words so a future
+      // ABI/payload change cannot hide either address.
+      const topicContract = str(raw.topics[2]);
       const topicSubscriber = str(raw.topics[3]);
+      const contract = str(arg(args, 'contract_', 1))
+        ?? (topicContract ? `0x${topicContract.slice(-40)}`.toLowerCase() : undefined);
       const subscriber = str(arg(args, 'subscriber_', 2))
         ?? (topicSubscriber ? `0x${topicSubscriber.slice(-40)}`.toLowerCase() : undefined);
       const configBytes = str(arg(args, 'config_', 4));
@@ -166,7 +179,9 @@ export function decodeRawLog(raw: RawLog, chainId: number): DecodedEvent | null 
       fields = {
         orderId,
         chainId: config ? Number(config.chainId) : Number(asDecimal(arg(args, 'chainId_', 0))),
-        contract: str(arg(args, 'contract_', 1)),
+        // topic2 = the requesting RC: this is the field the indexer must filter
+        // on. `subscriber` (topic3) is the escrow/token destination on live logs.
+        contract,
         subscriber,
         version: Number(asDecimal(arg(args, 'version_', 3))),
         recipient: config?.recipient,
@@ -176,6 +191,10 @@ export function decodeRawLog(raw: RawLog, chainId: number): DecodedEvent | null 
       };
       break;
     }
+    // TEMPORARY dual read: live Cron10 (pre-cutover RC) and future Cron100 both
+    // decode to a heartbeat. The new RC ignores Cron10; drop that case after
+    // cutover is verified if liveness no longer needs the legacy topic.
+    case 'cron10':
     case 'cron100': {
       fields = { number: asDecimal(arg(args, 'number', 0)) };
       break;
@@ -225,6 +244,7 @@ function eventNameFor(key: string): string {
     case 'assetReleased': return 'AssetReleased';
     case 'assetRefunded': return 'AssetRefunded';
     case 'callbackRequest': return 'CallbackRequest';
+    case 'cron10': return 'Cron10';
     case 'cron100': return 'Cron100';
     case 'venueRegistered': return 'VenueRegistered';
     case 'venueUnregistered': return 'VenueUnregistered';
@@ -243,6 +263,7 @@ export function sseNameFor(event: DecodedEvent): string {
     case 'assetReleased': return 'terminal.release';
     case 'paymentRefunded':
     case 'assetRefunded': return 'terminal.refund';
+    case 'cron10':
     case 'cron100': return 'heartbeat';
     default: return event.name;
   }

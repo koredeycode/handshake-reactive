@@ -70,6 +70,10 @@ export function mapApiOrder(row: ApiOrderRow, venues: VenueRegistration[]): Orde
   if (row.paymentAmount == null) missing.paymentAmount = true
   if (row.assetAmount == null) missing.assetAmount = true
   if (row.winner == null) missing.winner = true
+  // Legacy cancelled rows predate `refund_reason`. The persisted row status is
+  // explicit evidence of cancellation; do not let the RC's `invalid` flag turn
+  // them into a red INVALID pill, and do not invent a cause for old refunds.
+  const cancelled = row.status === 'cancelled' || refundReasonKey(row.refundReason) === 'cancelled'
   return {
     buyer: (row.buyer ?? ZERO_ADDRESS) as Hex,
     seller: seller as Hex,
@@ -87,14 +91,14 @@ export function mapApiOrder(row: ApiOrderRow, venues: VenueRegistration[]): Orde
     // The RC tuple has two refund-intent flags; the API stores one plus closure.
     paymentRefundRequested: !!row.refundRequested && !row.paymentClosed,
     assetRefundRequested: !!row.refundRequested && !row.assetClosed,
-    invalid: row.status === 'invalid' || row.status === 'cancelled',
+    invalid: (row.status === 'invalid' || refundReasonKey(row.refundReason) === 'invalid') && !cancelled,
     nonce: BigInt(row.nonce ?? 0),
     lastActionTimestamp: BigInt(Math.floor(new Date(row.updatedAt ?? 0).getTime() / 1000) || 0),
     winner: (row.winner ?? ZERO_ADDRESS) as Hex,
     assetLockCount: BigInt(row.assetLockCount ?? 0),
     paymentRequestNonce: BigInt(row.paymentRequestNonce ?? 0),
     assetRequestNonce: BigInt(row.assetRequestNonce ?? 0),
-    refundReason: row.refundReason ?? null,
+    refundReason: row.refundReason ?? (cancelled ? 'cancelled' : null),
     expired: !!row.expired || row.status === 'expired' || refundReasonKey(row.refundReason) === 'expired',
     termsHash: row.termsHash ?? null,
     venue: escrowPair(row, venues),

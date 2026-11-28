@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useAccount } from 'wagmi'
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, Inbox } from 'lucide-react'
 import { CHAIN_LABELS, CHAIN_LOGO, CHAIN_SHORT_LABELS, TRADING_CHAIN_KEYS, txUrl, type TradingChainKey } from '../lib/chains'
 import { copyText, truncate } from '../lib/format'
@@ -9,6 +10,7 @@ import {
   STATUS_LABEL,
   STATUS_STYLES,
   displayRefundReason,
+  pillStatus,
   refundEvidence,
   refundReasonLabel,
   statusTooltip,
@@ -560,25 +562,38 @@ export function StatusPill({
   order,
   proof,
   legs,
+  live = false,
+  publicView = false,
 }: {
   status: PillStatus
   reason?: string | null
   order?: Order | null
-  proof?: Pick<ProofData, 'paymentRefunded' | 'assetRefunded'> | null
-  legs?: { payment?: Pick<Leg, 'state'> | null; asset?: Pick<Leg, 'state'> | null } | null
+  proof?: Pick<ProofData, 'paymentRefunded' | 'assetRefunded' | 'raceLoserRefund'> | null
+  legs?: { payment?: Pick<Leg, 'state' | 'depositor'> | null; asset?: Pick<Leg, 'state' | 'depositor'> | null } | null
+  /** Only focused/detail surfaces announce status changes; board rows stay quiet. */
+  live?: boolean
+  /** Public tracker never asserts a viewer-specific race loss. */
+  publicView?: boolean
 }) {
-  const evidence = refundEvidence(order, proof, legs)
-  const cause = refundReasonLabel(displayRefundReason(reason, evidence))
+  const { address } = useAccount()
+  // An asset refund only counts as the viewer's evidence when its depositor is
+  // that viewer's seller. The public view has no viewer, so no race claim.
+  const evidence = refundEvidence(order, proof, legs, publicView ? null : address)
+  const shown = displayRefundReason(reason, evidence)
+  const pill = pillStatus(status, order)
+  const label = STATUS_LABEL[pill]
+  const cause = refundReasonLabel(shown)
+  // Never render "Invalid · Invalid" or "Cancelled · Cancelled".
+  const shownCause = cause && cause.toLowerCase() !== label.toLowerCase() ? cause : null
   return (
     <span
-      aria-live="polite"
-      role="status"
-      title={statusTooltip(status, reason, evidence)}
-      className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium ${STATUS_STYLES[status]}`}
+      {...(live ? { role: 'status', 'aria-live': 'polite' as const } : {})}
+      title={statusTooltip(pill, reason, evidence)}
+      className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium ${STATUS_STYLES[pill]}`}
     >
-      <span aria-hidden="true" className={`shrink-0 ${STATUS_DOT[status]}`} />
-      {STATUS_LABEL[status]}
-      {cause && <span className="font-normal opacity-80">· {cause}</span>}
+      <span aria-hidden="true" className={`shrink-0 ${STATUS_DOT[pill]}`} />
+      {label}
+      {shownCause && <span className="font-normal opacity-80">· {shownCause}</span>}
     </span>
   )
 }

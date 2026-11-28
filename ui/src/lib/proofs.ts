@@ -87,7 +87,11 @@ function kindForStage(stage: string, payload: Record<string, unknown>): ProofEve
 }
 
 /** API-derived timeline replaces the old 8s `eth_getLogs` proof scans. */
-export function proofFromTimeline(orderId: string, timeline: ApiTimelineEvent[]): ProofData {
+export function proofFromTimeline(
+  orderId: string,
+  timeline: ApiTimelineEvent[],
+  order?: Order | null,
+): ProofData {
   // Unknown stages are dropped rather than mislabelled as the settlement decision.
   const events: ProofEvent[] = timeline.flatMap((entry, index) => {
     const kind = kindForStage(entry.stage, entry.payload ?? {})
@@ -116,6 +120,20 @@ export function proofFromTimeline(orderId: string, timeline: ApiTimelineEvent[])
   const decision = events.find((event) =>
     event.kind === 'reactive'
     && (event.fields?.stage === 'SETTLE_REQUESTED' || event.fields?.stage === 'REFUND_REQUESTED'));
+  const refundDecision = events.find((event) =>
+    event.kind === 'reactive' && event.fields?.stage === 'REFUND_REQUESTED');
+  // A settled race order legitimately contains a late loser asset refund. It is
+  // NOT the order's refund proof: only an order-level REFUND_REQUESTED decision
+  // makes an asset refund part of the settlement trail. Match by nonce so an
+  // extra loser refund cannot be promoted to the order's refund row.
+  const assetRefunds = events.filter((event) => event.kind === 'assetRefunded')
+  const refundOrder = !!order?.refundRequested || !!refundDecision
+  const orderAssetRefund = refundOrder
+    ? assetRefunds.find((event) => !refundDecision || event.nonce === undefined
+      || refundDecision.nonce === undefined || event.nonce === refundDecision.nonce)
+      ?? assetRefunds[0]
+    : undefined
+  const raceLoserRefund = assetRefunds.find((event) => event !== orderAssetRefund)
   const zero = 0n
   return {
     orderId: orderId as Hex,
@@ -126,16 +144,19 @@ export function proofFromTimeline(orderId: string, timeline: ApiTimelineEvent[])
     paymentReleased: first('paymentReleased'),
     assetReleased: first('assetReleased'),
     paymentRefunded: first('paymentRefunded'),
-    assetRefunded: first('assetRefunded'),
+    assetRefunded: orderAssetRefund,
+    raceLoserRefund,
     scan: { lasnaFrom: zero, paymentFrom: zero, assetFrom: zero, to: zero },
   }
 }
 
-export function useProof(orderId?: Hex | null, _providedOrder?: Order | null) {
+export function useProof(orderId?: Hex | null, providedOrder?: Order | null) {
   const detail = useOrderDetail(orderId)
   const data = useMemo(
-    () => (detail.data && orderId ? proofFromTimeline(String(orderId), detail.data.timeline) : null),
-    [detail.data, orderId],
+    () => (detail.data && orderId
+      ? proofFromTimeline(String(orderId), detail.data.timeline, providedOrder)
+      : null),
+    [detail.data, orderId, providedOrder],
   )
   return { data, isLoading: detail.isLoading, isError: detail.isError, refetch: detail.refetch }
 }
@@ -154,7 +175,10 @@ export function buildHops(
   proof?: ProofData | null,
   chainKeys: ProofChainKeys = orderChainKeys(order),
 ): HopStep[] {
-  const refundMode = !!order?.refundRequested || !!proof?.paymentRefunded || !!proof?.assetRefunded
+  // The order-level decision decides the trail. A race-loser asset refund is
+  // an extra seller-scoped row, never a reason to rewrite a settled trade as a
+  // refunded one.
+  const refundMode = !!order?.refundRequested
   const open = !!order && isZeroAddress(order.seller)
   const paymentTitle = refundMode ? 'Payment refunded' : open ? 'Payment to winner' : 'Payment released'
   const closing: Array<[string, string, ChainKey, ProofEvent | undefined]> = refundMode
@@ -166,6 +190,7 @@ export function buildHops(
         ['paymentRelease', paymentTitle, chainKeys.payment, proof?.paymentReleased],
         ['assetRelease', 'Asset released', chainKeys.asset, proof?.assetReleased],
       ]
+  const loserRefund = refundMode ? undefined : proof?.raceLoserRefund
 
   return [
     { n: '01', key: 'paymentLocked', title: 'Payment locked', chain: chainKeys.payment, event: proof?.paymentLocked },
@@ -178,6 +203,13 @@ export function buildHops(
       chain,
       event,
     })),
+    ...(loserRefund ? [{
+      n: '06',
+      key: 'raceLoserRefund',
+      title: 'Race-loser asset refund',
+      chain: chainKeys.asset,
+      event: loserRefund,
+    }] : []),
   ]
 }
 
@@ -231,13 +263,14 @@ export function buildCaseDetailsText(
   order: Order | null | undefined,
   proof: ProofData | null | undefined,
   chainKeys: ProofChainKeys = orderChainKeys(order),
+  seller?: string | null,
 ): string {
   const observed = (proof?.events ?? []).map(
     (event) => `- ${event.kind} · ${CHAIN_LABELS[event.chain]} · ${event.txHash}`,
   )
   // A stale reason on a matched order is not a refund claim. Export only the
-  // filtered reason, and let legacy cron10 events keep their own kind.
-  const shownReason = displayRefundReason(order?.refundReason, refundEvidence(order, proof))
+  // seller-scoped reason, and let legacy cron10 events keep their own kind.
+  const shownReason = displayRefundReason(order?.refundReason, refundEvidence(order, proof, undefined, seller))
   return [
     `Handshake case details — ${orderId}`,
     '',

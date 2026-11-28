@@ -22,6 +22,8 @@ npm run db:migrate --prefix api       # apply migrations to your own Postgres
 npm run dev --prefix api              # API + indexer on :8080
 npm run typecheck --prefix api
 npm run build --prefix api
+npm test --prefix api              # fold regressions
+npx tsx api/src/indexer/decode.test.ts  # decoder regressions (no DB/RPC needed)
 ```
 
 `db:migrate` applies `api/migrations/*.sql` using drizzle-kit's migrator. The
@@ -72,10 +74,14 @@ curated-token catalogues (idempotent) and prunes expired rows (outbox 7 d, event
 - Decodes `PaymentLocked`, `AssetLocked`, `PaymentReleased`, `PaymentRefunded`,
   `AssetReleased`, `AssetRefunded`, RC `OrderStateChanged`, system-contract
   `CallbackRequest` (config tuple → payload → orderId, which is **not**
-  indexed), `Cron100` heartbeat, venue registry events, and curated-token
-  `Transfer` (wallet balance hint). The `Cron100` topic0 is the fixed legacy
-  system-contract constant; `Cron10` logs are ignored, and only `Cron100`
-  drives the liveness heartbeat.
+  indexed), both `Cron10` and `Cron100` heartbeats, venue registry events, and
+  curated-token `Transfer` (wallet balance hint). The `Cron100` topic0 is the
+  fixed legacy-system-contract constant; `Cron10` is `keccak256("Cron10(uint256)")`.
+  **TEMPORARY DUAL READ:** both topics are subscribed and either tick updates
+  Lasna liveness (status + metrics only — never stored, bus-published or
+  folded). The live RC still emits `Cron10`; the new RC ignores it and emits
+  `Cron100` after cutover. Dual read exists only so the auto-deployed API keeps
+  liveness across that transition and can be removed afterwards.
 - Idempotent upsert on `(chain_id, tx_hash, log_index)`. On reconnect/startup,
   bounded HTTP `eth_getLogs` gap fill uses the proven caps: Base 200,
   Unichain 1000, Sepolia 500, Lasna 30 000 blocks, with 429 backoff and halving
@@ -93,7 +99,23 @@ curated-token catalogues (idempotent) and prunes expired rows (outbox 7 d, event
 (`api/src/contracts.ts` included), redeploy this backend and confirm `/health`
 shows the new escrows **before** sending any test transaction on the new RC.
 Otherwise those events fall outside the initial backfill window and appear as
-empty terms / empty timelines. Details in `personal/CRON100-RUNBOOK.md`.
+empty terms / empty timelines. Because merging `api/**` auto-deploys this
+backend while the live RC still runs `Cron10`, the transition keeps **both**
+cron topics in `TOPICS`, both event ABIs, and both in the Lasna topic0 filter;
+`decode.ts` reports each as `cron10`/`cron100` with SSE name `heartbeat`, and
+`indexer.ts` treats either as liveness without persisting or publishing it.
+The new RC itself ignores `Cron10`; once cutover is verified the legacy topic
+can be dropped. Details in `personal/CRON100-RUNBOOK.md`.
+
+**Callback filter (live-receipt fix):** `CallbackRequest` is a system-contract
+event emitted for every requester. A live `SETTLE_REQUESTED` receipt showed
+topic2 (`contract_`) is our RC while topic3 (`subscriber_`) is the escrow/token
+destination — not the RC. The decoder therefore exposes `contract` from topic2
+(with `subscriber` still decoded from topic3), and `isForeignCallback()`
+filters on `contract`. Previously filtering on topic3 dropped every one of our
+own callback requests, so `callback.requested` never folded and the request
+nonces stayed at zero. Nonce floor/range and refund-callback decisions are
+handled in the fold, not by the decoder.
 
 ### Buyer-UX indexer remediations (future, plan only)
 
@@ -121,6 +143,11 @@ These are code changes only; nothing is applied to a live database or service.
 - Terminal/settled derivation now uses the origin-chain closure flags
   (`paymentClosed && assetClosed`) alone, matching the client. A missing leg row
   can no longer leave a genuinely closed order stuck in `settling`.
+- `AssetRefunded` has no `seller` argument on-chain, but its `depositor` is the
+  losing seller in a race, so the decoder also exposes it as `seller` to close
+  the correct leg. `AssetReleased` deliberately leaves `seller` unset; the fold
+  uses `state.winner` to select the winning leg. `depositor`, `recipient`,
+  `amount`, `nonce` and `role` are unchanged.
 - Origin locks are folded even when their event precedes `CREATED` on Lasna:
   a `PaymentLocked`/`AssetLocked` from a subscribed escrow introduces an order
   only when RC hydration supplies the full terms; with failed hydration the
