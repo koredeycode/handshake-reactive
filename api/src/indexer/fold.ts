@@ -528,12 +528,12 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
       const failedSeller = role === 'asset' ? (depositor ?? seller) : seller;
       const failedSellerKey = failedSeller?.toLowerCase();
       const winner = state.winner?.toLowerCase();
-      // The contract intentionally refunds a late race loser after a settle
-      // decision. Record the leg-level event, but do not escalate it to an
-      // order-level refund or touch the winner's closure flags.
-      const expectedRaceLoser = Boolean(state.settleRequested)
-        && role === 'asset' && Boolean(winner) && Boolean(failedSellerKey)
-        && failedSellerKey !== winner;
+      // A race loser can be refunded before OR after settlement — that is the
+      // normal open-order race flow. This is a leg-level fact, so it must not
+      // depend on settleRequested: refunding the loser never closes the winner's
+      // asset leg or becomes an order-level refund decision.
+      const expectedRaceLoser = role === 'asset' && Boolean(winner)
+        && Boolean(failedSellerKey) && failedSellerKey !== winner;
       if (state.settleRequested && !expectedRaceLoser) {
         // settleRequested is terminal: a payment or winning-leg refund on top
         // of it is a real protocol violation.

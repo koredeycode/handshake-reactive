@@ -837,9 +837,11 @@ contract HandshakeReactiveTest is Test {
         assertTrue(registered);
     }
 
-    /// @dev Fully terminal orders carry no late-lock risk, so pruning them must not
-    ///      freeze the venue or block unsubscribeAll().
-    function testPruneBothClosedOrderDoesNotFreezeVenue() public {
+    /// @dev M2: even a both-closed order can still receive a late race-loser asset lock
+    ///      before its deadline, so pruning it must freeze BOTH venues through the grace
+    ///      window exactly like a one-leg order. Unsubscribe/replacement is only allowed
+    ///      after the grace. Pruning is permissionless: any caller may trigger this freeze.
+    function testPruneBothClosedOrderFreezesVenueUntilGraceExpires() public {
         HandshakeReactive fresh = new HandshakeReactive{value: 1 ether}();
         rc = fresh;
         rc.setVenue(BASE_CHAIN, BASE_ESCROW, BASE_ASSET_ESCROW);
@@ -848,13 +850,73 @@ contract HandshakeReactiveTest is Test {
         bytes32 closedId = keccak256("m2-both-closed");
         _createOrder(closedId, 120);
         _closeOrder(closedId);
+        assertTrue(rc.isClosed(closedId));
         rc.pruneClosedOrders(10);
         assertEq(rc.orderCount(), 0);
-        assertEq(rc.venueLateLockUntil(BASE_CHAIN), 0);
-        assertEq(rc.venueLateLockUntil(UNICHAIN_CHAIN), 0);
 
+        uint256 guard = rc.venueLateLockUntil(BASE_CHAIN);
+        assertGt(guard, block.timestamp);
+        assertGt(rc.venueLateLockUntil(UNICHAIN_CHAIN), block.timestamp);
+
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
         rc.setVenue(BASE_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.setVenue(UNICHAIN_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
         rc.unsubscribeAll();
+
+        vm.warp(guard + 1);
+        rc.setVenue(BASE_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        (address paymentEscrow,, bool registered) = rc.venue(BASE_CHAIN);
+        assertEq(paymentEscrow, NEW_PAYMENT_ESCROW);
+        assertTrue(registered);
+    }
+
+    /// @dev M2 regression: a late non-winner asset lock, made before the deadline but
+    ///      delivered after a both-closed order was pruned, must still find its escrow
+    ///      registered and be refunded to that seller. Before the fix the both-closed
+    ///      order was pruned with zero grace, the owner could swap the asset venue, and
+    ///      react() ignored the late Locked log — stranding the seller's asset.
+    function testPrunedBothClosedOrderStillRefundsLateRaceLoserDuringGrace() public {
+        HandshakeReactive fresh = new HandshakeReactive{value: 1 ether}();
+        rc = fresh;
+        rc.setVenue(BASE_CHAIN, BASE_ESCROW, BASE_ASSET_ESCROW);
+        rc.setVenue(UNICHAIN_CHAIN, UNICHAIN_PAYMENT_ESCROW, UNICHAIN_ESCROW);
+
+        bytes32 closedId = keccak256("m2-both-closed-late-loser");
+        _createOrder(closedId, 120);
+        _closeOrder(closedId); // winner = SELLER, both legs closed, still before deadline
+        assertTrue(rc.isClosed(closedId));
+        assertLt(block.timestamp, deadline);
+
+        rc.pruneClosedOrders(10);
+        assertEq(rc.orderCount(), 0);
+
+        // The grace is active, so the owner cannot replace the asset venue and the old
+        // escrow metadata survives. (Permissionless prune triggered the freeze.)
+        uint256 guard = rc.venueLateLockUntil(UNICHAIN_CHAIN);
+        assertGt(guard, block.timestamp);
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.setVenue(UNICHAIN_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        (, , bool oldAssetEscrowLive) = rc.escrows(UNICHAIN_ESCROW);
+        assertTrue(oldAssetEscrowLive);
+
+        // The loser locked before the deadline; its Locked log is delivered during grace.
+        sys.resetCallbacks();
+        _react(_lockedLog(false, SELLER_TWO, BUYER));
+        assertEq(sys.callbackCount(), 1);
+        assertEq(bytes4(_callback(0).payload), REFUND_ASSET_SELECTOR);
+        (,, address refundedSeller, uint64 refundNonce) =
+            abi.decode(_args(_callback(0).payload), (address, bytes32, address, uint64));
+        assertEq(refundedSeller, SELLER_TWO);
+        assertEq(refundNonce, 2);
+
+        // The winner and the settlement path are untouched by the loser's refund.
+        HandshakeReactive.Order memory o = rc.getOrder(closedId);
+        assertEq(o.winner, SELLER);
+        assertTrue(o.settleRequested);
+        assertFalse(o.refundRequested);
+        assertTrue(o.assetClosed);
     }
 
     function testReplaceVenueUnsubscribesOldAndSubscribesNew() public {

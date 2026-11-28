@@ -27,10 +27,11 @@ contract HandshakeReactive is AbstractReactive, Ownable, ReentrancyGuard {
     uint256 private constant MIN_DURATION = 30;
     uint256 private constant MAX_DURATION = 30 days;
     uint256 private constant RETRY_COOLDOWN = 30;
-    /// @notice M2: a pruned order can still receive a delayed (reannounced) Locked log.
-    ///         Its venue metadata must survive long enough for that refund to land, so
-    ///         setVenue()/unsubscribeAll() are blocked for this window after pruning an
-    ///         order that still had an unclosed leg.
+    /// @notice M2: a pruned order can still receive a delayed/reannounced Locked log —
+    ///         including a late race loser on an otherwise fully closed order, since any
+    ///         seller may call AssetEscrow.lock() up to the deadline. Its venue metadata
+    ///         must survive long enough for that refund to land, so setVenue()/
+    ///         unsubscribeAll() are blocked for this window after pruning ANY order.
     uint256 private constant LATE_LOCK_GRACE_PERIOD = 30 days;
     uint8 private constant SWEEP_LIMIT = 8;
     uint64 private constant CALLBACK_GAS_LIMIT = 500_000;
@@ -429,11 +430,19 @@ contract HandshakeReactive is AbstractReactive, Ownable, ReentrancyGuard {
             && block.timestamp >= o_.deadline;
     }
 
-    /// @notice M2: record the venue whose escrow metadata must not be deleted while a
-    ///         pruned order could still receive a delayed/reannounced Locked log. Both-
-    ///         closed orders are terminal and cannot lock again, so they add no risk.
+    /// @notice M2: record the venues whose escrow metadata must not be deleted while a
+    ///         pruned order could still receive a delayed/reannounced Locked log. This
+    ///         applies to EVERY pruned order, including both-closed ones: even after the
+    ///         winner's asset leg was released, any seller may still call AssetEscrow.lock()
+    ///         until the deadline, and react() refunds such a late non-winner as a race
+    ///         loser. Deleting the venue during that window would make the late Locked log
+    ///         unprocessable and strand the seller's asset. Both chains are frozen through
+    ///         max(deadline, block.timestamp) + LATE_LOCK_GRACE_PERIOD.
+    /// @dev pruneClosedOrders() is permissionless, so ANY caller can trigger this venue
+    ///      freeze by pruning an order — not just the owner or the buyer. Bounding the
+    ///      freeze to a fixed grace window is an explicitly accepted testnet tradeoff;
+    ///      the caller is deliberately NOT restricted.
     function _noteLateLockRisk(Order storage o_) internal {
-        if (o_.paymentClosed && o_.assetClosed) return;
         uint256 until = (o_.deadline > block.timestamp ? o_.deadline : block.timestamp) + LATE_LOCK_GRACE_PERIOD;
         uint256 paymentChain = o_.venue.paymentChainId;
         uint256 assetChain = o_.venue.assetChainId;
@@ -449,6 +458,10 @@ contract HandshakeReactive is AbstractReactive, Ownable, ReentrancyGuard {
     ///      points at the NEXT id to process, so when the tail element is moved into
     ///      slot i the cursor follows it to i. A cursor equal to the new length simply
     ///      wraps at the start of _sweep().
+    /// @dev This function is permissionless: ANY caller triggers `_noteLateLockRisk()` for
+    ///      each removed id and therefore freezes both of that order's venues through the
+    ///      grace window, blocking setVenue()/unsubscribeAll() on those chains. That side
+    ///      effect is an explicitly accepted testnet tradeoff — do not restrict the caller.
     function pruneClosedOrders(uint256 limit_) external {
         uint256 len = _orderIds.length;
         uint256 removed;

@@ -222,6 +222,41 @@ test('H3f: a refund of the winning asset leg after settlement is a violation', (
   assert.equal(legOf(state, 'asset', SELLER_A)?.state, 'released', 'violation does not corrupt the leg');
 });
 
+test('H3g: race loser refunded before settlement does not close the winner asset leg', () => {
+  const events = [
+    stage('CREATED', 0),
+    paymentLock(),
+    assetLock(SELLER_A), // winner
+    assetLock(SELLER_B), // race loser
+    stage('RACE_LOSER_REFUND', 3),
+    assetRefund(SELLER_B, 3),
+    stage('SETTLE_REQUESTED', 4),
+    paymentRelease(SELLER_A, 4), // payment only; winner asset release not yet seen
+  ];
+
+  const before = foldAll(events);
+  assert.equal(before.state.assetClosed, false, 'the loser refund must not close the winner asset leg');
+  assert.equal(before.state.paymentClosed, true);
+  assert.equal(legOf(before.state, 'asset', SELLER_A)?.state, 'locked', 'winner leg stays locked');
+  assert.equal(legOf(before.state, 'asset', SELLER_B)?.state, 'refunded', 'loser leg is refunded');
+  assert.equal(before.state.status, 'settling', 'payment alone must not settle while the winner asset is locked');
+  assert.equal(settledFrames(before.drafts).length, 0, 'no premature order.settled draft');
+  assert.equal(refundFrames(before.drafts).length, 0, 'no order-level refund for a leg-level race refund');
+  assert.equal(before.state.refundRequested, false);
+  assert.equal(before.state.protocolViolation, undefined);
+  assert.equal(before.violations.length, 0);
+  const loserRefund = before.drafts.find((draft) =>
+    draft.type === 'terminal.refund' && draft.payload.leg === 'asset');
+  assert.equal(loserRefund?.payload.raceLoser, true);
+
+  const after = foldAll([...events, assetRelease(BUYER, 4)]);
+  assert.equal(after.state.assetClosed, true, 'only the winner asset release closes the asset leg');
+  assert.equal(after.state.status, 'settled');
+  assert.equal(settledFrames(after.drafts).length, 1, 'exactly one order.settled after the winner asset release');
+  assert.equal(legOf(after.state, 'asset', SELLER_A)?.state, 'released');
+  assert.equal(after.violations.length, 0);
+});
+
 test('NAMED settlement: the payment leg pays the seller and settles exactly once', () => {
   const { state, drafts, notifications, violations } = foldAll([
     stage('CREATED', 0),

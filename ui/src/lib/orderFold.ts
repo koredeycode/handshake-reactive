@@ -221,6 +221,14 @@ export function patchApiOrder(
         && (terminal.leg === 'payment'
           || (!!identity && identity !== ZERO && leg.seller.toLowerCase() === identity.toLowerCase())),
       )
+      // A race loser can be refunded before settlement, so this is a leg-level
+      // fact, not a settle-decision gate. It must never close the winner's
+      // still-LOCKED asset leg or escalate to an order-level refund decision.
+      // Order-level handling stays with payment refunds and refunds of the
+      // winning asset leg after settlement.
+      const expectedRaceLoser = name === 'terminal.refund' && terminal.leg === 'asset'
+        && !!next.winner && next.winner !== ZERO && depositor !== ZERO
+        && depositor.toLowerCase() !== next.winner.toLowerCase()
       if (name === 'terminal.release') {
         if (index >= 0) next.legs[index] = { ...next.legs[index]!, state: 'released', nonce: terminal.nonce }
         if (terminal.leg === 'payment') next.paymentClosed = true
@@ -234,16 +242,20 @@ export function patchApiOrder(
         // asset refund must not close the winner's asset leg, and a real
         // REFUND_REQUESTED decision remains the only order-level refund cause.
         if (index >= 0) next.legs[index] = { ...next.legs[index]!, state: 'refunded', nonce: terminal.nonce }
-        const expectedRaceLoser = !!next.settleRequested && terminal.leg === 'asset'
-          && !!next.winner && next.winner !== ZERO && depositor !== ZERO
-          && depositor.toLowerCase() !== next.winner.toLowerCase()
-        if (!expectedRaceLoser) {
+        if (expectedRaceLoser) {
+          // Leg-level evidence only: the loser's refunded leg plus this frame's
+          // refund hash in the timeline. No closure flags, no refund decision,
+          // no optimistic settled status hiding the winner's Retry action.
+          payload.raceLoser = true
+        } else {
           if (terminal.leg === 'payment') next.paymentClosed = true
           else next.assetClosed = true
         }
       }
-      next.status = deriveApiStatus(next)
-      if (next.status === 'settled') next.settleRequested = true
+      if (name === 'terminal.release' || !expectedRaceLoser) {
+        next.status = deriveApiStatus(next)
+        if (next.status === 'settled') next.settleRequested = true
+      }
       payload.chainId = terminal.chainId
       break
     }
