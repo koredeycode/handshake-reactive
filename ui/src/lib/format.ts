@@ -39,6 +39,12 @@ export function isZeroAddress(value?: string | null): boolean {
   return !value || value.toLowerCase() === ZERO_ADDRESS
 }
 
+/** Case-insensitive address equality, for seller/depositor-scoped evidence. */
+export function sameAddress(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
 /** Show a neutral placeholder only for API-null fields, never for a real zero. */
 export function dashIfMissing(missing: boolean | undefined, value: string): string {
   return missing ? '—' : value
@@ -118,6 +124,16 @@ export function countdown(deadline: bigint | undefined | null, now: number): str
   const h = Math.floor(remaining / 3600)
   const m = Math.floor((remaining % 3600) / 60)
   return `${h}h ${m}m`
+}
+
+/** Human-readable age of a timestamp in ms (e.g. the last SSE frame). */
+export function formatAge(at?: number | null, now = Date.now()): string {
+  if (!at) return '—'
+  const seconds = Math.max(0, Math.round((now - at) / 1000))
+  if (seconds < 60) return `${seconds}s ago`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s ago`
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m ago`
+  return `${Math.floor(seconds / 86400)}d ago`
 }
 
 export function deltaMs(from?: number | null, to?: number | null): string {
