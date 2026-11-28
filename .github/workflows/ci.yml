@@ -49,3 +49,4 @@ jobs:
       - run: npm ci --prefix ui
       - run: npm run typecheck --prefix ui
       - run: npm run build --prefix ui
+      - run: npm test --prefix ui

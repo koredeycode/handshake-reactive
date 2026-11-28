@@ -22,9 +22,11 @@ contract HandshakeReactiveTest is Test {
     address constant SEPOLIA_PAYMENT_ESCROW = address(0xE5E1);
     address constant SEPOLIA_ASSET_ESCROW = address(0xE5E2);
 
-    // Fresh escrows for the venue-replacement test.
+    // Fresh escrows for the venue-replacement tests (two distinct chains at once).
     address constant NEW_PAYMENT_ESCROW = address(0xE5C1);
     address constant NEW_ASSET_ESCROW = address(0xE5C2);
+    address constant NEW_PAYMENT_ESCROW_2 = address(0xE5C3);
+    address constant NEW_ASSET_ESCROW_2 = address(0xE5C4);
 
     address constant BUYER = address(0xB0B);
     address constant SELLER = address(0x51E);
@@ -907,6 +909,91 @@ contract HandshakeReactiveTest is Test {
         assertEq(sys.callbackCount(), 1);
         assertEq(bytes4(_callback(0).payload), REFUND_ASSET_SELECTOR);
         (,, address refundedSeller, uint64 refundNonce) =
+            abi.decode(_args(_callback(0).payload), (address, bytes32, address, uint64));
+        assertEq(refundedSeller, SELLER_TWO);
+        assertEq(refundNonce, 2);
+
+        // The winner and the settlement path are untouched by the loser's refund.
+        HandshakeReactive.Order memory o = rc.getOrder(closedId);
+        assertEq(o.winner, SELLER);
+        assertTrue(o.settleRequested);
+        assertFalse(o.refundRequested);
+        assertTrue(o.assetClosed);
+    }
+
+    /// @dev Final PR #48 finding: an UNPRUNED both-closed order can still receive a
+    ///      late non-winner asset lock made before its deadline. Its escrows must stay
+    ///      registered through `deadline + LATE_LOCK_GRACE_PERIOD` even though both legs
+    ///      are closed and the id is still in the sweep index. The pruned-path guard
+    ///      (`venueLateLockUntil`) is zero here, so the order loop must do the work.
+    function testUnprunedBothClosedOrderFreezesVenueUntilDeadlineGraceExpires() public {
+        HandshakeReactive fresh = new HandshakeReactive{value: 1 ether}();
+        rc = fresh;
+        rc.setVenue(BASE_CHAIN, BASE_ESCROW, BASE_ASSET_ESCROW);
+        rc.setVenue(UNICHAIN_CHAIN, UNICHAIN_PAYMENT_ESCROW, UNICHAIN_ESCROW);
+
+        bytes32 closedId = keccak256("unpruned-both-closed");
+        _createOrder(closedId, 120);
+        _closeOrder(closedId);
+        assertTrue(rc.isClosed(closedId));
+        assertEq(rc.orderCount(), 1); // deliberately NOT pruned
+        assertEq(rc.venueLateLockUntil(BASE_CHAIN), 0);
+        assertEq(rc.venueLateLockUntil(UNICHAIN_CHAIN), 0);
+
+        uint256 windowEnd = deadline + 30 days;
+        assertGt(windowEnd, block.timestamp);
+
+        // Both venues are still in use inside the unpruned late-lock window.
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.setVenue(BASE_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.setVenue(UNICHAIN_CHAIN, NEW_PAYMENT_ESCROW_2, NEW_ASSET_ESCROW_2);
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.unsubscribeAll();
+
+        // After the window the owner may replace both venues again.
+        vm.warp(windowEnd + 1);
+        rc.setVenue(BASE_CHAIN, NEW_PAYMENT_ESCROW, NEW_ASSET_ESCROW);
+        (address paymentEscrow, address assetEscrow, bool registered) = rc.venue(BASE_CHAIN);
+        assertEq(paymentEscrow, NEW_PAYMENT_ESCROW);
+        assertEq(assetEscrow, NEW_ASSET_ESCROW);
+        assertTrue(registered);
+
+        rc.setVenue(UNICHAIN_CHAIN, NEW_PAYMENT_ESCROW_2, NEW_ASSET_ESCROW_2);
+        (paymentEscrow, assetEscrow, registered) = rc.venue(UNICHAIN_CHAIN);
+        assertEq(paymentEscrow, NEW_PAYMENT_ESCROW_2);
+        assertEq(assetEscrow, NEW_ASSET_ESCROW_2);
+        assertTrue(registered);
+    }
+
+    /// @dev Final PR #48 finding: a failed venue swap inside the unpruned late-lock
+    ///      window must leave the old asset escrow registered, so a pre-deadline lock
+    ///      from a non-winner delivered later is still refunded by react().
+    function testLateRaceLoserStillRefundedAfterFailedVenueSwapOnUnprunedClosedOrder() public {
+        HandshakeReactive fresh = new HandshakeReactive{value: 1 ether}();
+        rc = fresh;
+        rc.setVenue(BASE_CHAIN, BASE_ESCROW, BASE_ASSET_ESCROW);
+        rc.setVenue(UNICHAIN_CHAIN, UNICHAIN_PAYMENT_ESCROW, UNICHAIN_ESCROW);
+
+        bytes32 closedId = keccak256("unpruned-late-loser");
+        _createOrder(closedId, 120);
+        _closeOrder(closedId); // winner = SELLER, both legs closed, still before deadline
+        assertTrue(rc.isClosed(closedId));
+        assertLt(block.timestamp, deadline);
+        assertEq(rc.orderCount(), 1);
+
+        // The swap is refused, so the old escrow metadata survives.
+        vm.expectRevert(abi.encodeWithSignature("VenueInUse()"));
+        rc.setVenue(UNICHAIN_CHAIN, NEW_PAYMENT_ESCROW_2, NEW_ASSET_ESCROW_2);
+        (, , bool oldAssetEscrowLive) = rc.escrows(UNICHAIN_ESCROW);
+        assertTrue(oldAssetEscrowLive);
+
+        // Loser locked before the deadline; its log arrives during the active window.
+        sys.resetCallbacks();
+        _react(_lockedLog(false, SELLER_TWO, BUYER));
+        assertEq(sys.callbackCount(), 1);
+        assertEq(bytes4(_callback(0).payload), REFUND_ASSET_SELECTOR);
+        (, , address refundedSeller, uint64 refundNonce) =
             abi.decode(_args(_callback(0).payload), (address, bytes32, address, uint64));
         assertEq(refundedSeller, SELLER_TWO);
         assertEq(refundNonce, 2);

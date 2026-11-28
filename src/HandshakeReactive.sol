@@ -983,9 +983,21 @@ contract HandshakeReactive is AbstractReactive, Ownable, ReentrancyGuard {
         return meta.registered && meta.chainId == chainId_ && meta.role == role_;
     }
 
-    /// @notice A venue may not be replaced or removed while an order that uses it
-    ///         can still receive callbacks. Removing the escrow metadata would make
-    ///         react() ignore that order's events, stranding locked funds.
+    /// @notice A venue may not be replaced or removed while an order that uses it can
+    ///         still receive callbacks, or while a delayed Locked log could still land.
+    ///         Removing the escrow metadata would make react() ignore that order's
+    ///         events (or a late race loser's lock), stranding locked funds.
+    /// @dev Two late-lock windows keep escrow metadata alive for react():
+    ///      (1) PRUNED orders are gone from `_orderIds` but `_noteLateLockRisk()` recorded
+    ///          `_venueLateLockUntil[chainId_] = max(deadline, now) + LATE_LOCK_GRACE_PERIOD`
+    ///          for both of their venues; checked above for every chain.
+    ///      (2) UNPRUNED orders whose legs are BOTH CLOSED are still in `_orderIds`. A
+    ///          seller may call AssetEscrow.lock() up to the deadline, so a pre-deadline
+    ///          non-winner lock can be delivered later and must still find its escrow
+    ///          registered to be refunded. Such an order keeps its venue reserved until
+    ///          `deadline + LATE_LOCK_GRACE_PERIOD` (compared without overflowing).
+    ///      Any order with at least one unclosed leg keeps the original in-flight
+    ///      protection and blocks unconditionally. Unknown ids and unrelated chains skip.
     function _requireVenueIdle(uint256 chainId_) internal view {
         // M2: a pruned order is no longer in _orderIds but its delayed Locked log must
         // still be processable, so its escrows stay registered through the grace window.
@@ -993,8 +1005,15 @@ contract HandshakeReactive is AbstractReactive, Ownable, ReentrancyGuard {
         uint256 len = _orderIds.length;
         for (uint256 i = 0; i < len; ++i) {
             Order storage o = orders[_orderIds[i]];
-            if (o.paymentClosed && o.assetClosed) continue;
-            if (o.venue.paymentChainId == chainId_ || o.venue.assetChainId == chainId_) {
+            if (o.buyer == address(0)) continue; // defensive: unknown id, nothing to protect
+            if (o.venue.paymentChainId != chainId_ && o.venue.assetChainId != chainId_) continue;
+            // Original in-flight protection: an unclosed leg can still need callbacks.
+            if (!o.paymentClosed || !o.assetClosed) revert VenueInUse();
+            // Both legs closed, but a late non-winner asset lock made before the
+            // deadline may still be delivered. Keep the venue reserved for the same
+            // grace window as the pruned path. Written as a subtraction so a hostile
+            // deadline can never overflow `deadline + LATE_LOCK_GRACE_PERIOD`.
+            if (block.timestamp < o.deadline || block.timestamp - o.deadline < LATE_LOCK_GRACE_PERIOD) {
                 revert VenueInUse();
             }
         }

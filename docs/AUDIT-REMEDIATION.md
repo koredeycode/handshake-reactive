@@ -19,8 +19,8 @@ patch. The live system still runs Cron10 on the old addresses.
 | Check | Result |
 |---|---|
 | `forge build` (solc 0.8.30) | pass — only pre-existing `asm-keccak256` lint note at `src/HandshakeReactive.sol:429` |
-| `forge test -vv` | **132 passed, 0 failed** (was 99 at baseline; 88 in the RC suite) |
-| `npm test --prefix api` / decode tests | **15 fold tests + 3 decode tests pass** |
+| `forge test -vv` | **134 passed, 0 failed** (was 99 at baseline; 90 in the RC suite) |
+| `npm test --prefix api` / decode / UI | **15 fold tests + 3 decode tests + 1 UI H3g test pass** |
 | `npm run typecheck --prefix api` / `npm run build --prefix api` | pass |
 | `npm run typecheck --prefix ui` / `npm run build --prefix ui` | pass (pre-existing >500 kB chunk warning) |
 | `git diff --check` | clean |
@@ -186,11 +186,12 @@ sweep inspection were NOT adopted — they would weaken our terminal-settlement 
   operators must not read dev panels as current behavior until cutover.
 - F-01/F-02/F-03 fixed but not fork-rehearsed or scale-tested at production load.
 - **Accepted from the PR #48 re-review (runbook decision #17):**
-  - A pruned order's venue is frozen for 30 days after `max(deadline, now)`, including
-    both-closed orders, to keep escrow metadata available for late/reannounced locks.
-    After that window an owner venue swap could strand a very late lock — do not swap
-    venues before the grace expires. `pruneClosedOrders()` is permissionless, so any
-    caller can trigger/extend that freeze cheaply — explicitly accepted on testnet.
+  - A venue is frozen against replacement/unsubscribe while a late lock could arrive:
+    for a PRUNED order through `max(deadline, now) + 30 days` (including both-closed
+    orders), and for an UNPRUNED both-closed order through `deadline + 30 days`. After
+    that window an owner venue swap could strand a very late lock — do not swap venues
+    before the grace expires. `pruneClosedOrders()` is permissionless, so any caller
+    can trigger/extend the pruned-order freeze cheaply — explicitly accepted on testnet.
   - `reannounce` spam is bounded to one refund callback per leg/seller per 30 seconds,
     but can repeat at that rate indefinitely; accepted for testnet.
   - Outbound fee-on-transfer tokens can permanently strand a locked leg because a
