@@ -99,6 +99,16 @@ export VITE_SEPOLIA_RPC="http://127.0.0.1:8548"
 # Anvil-only default+public URLs) with no public fallback. The chain ids are
 # real testnet ids, so without this a wallet could sign for the real network.
 export VITE_LOCAL_E2E=1
+# Faucet mint targets: prefer an explicit VITE_* override, then the deploy
+# manifest's address (sourced above), then the deterministic local defaults.
+# The Unichain payment token is tASSET and the asset token is tUSD, matching
+# how deploy-local.sh wires the venue. Shell env beats ui/.env.local in Vite.
+export VITE_BASE_PAYMENT_TOKEN_ADDRESS="${VITE_BASE_PAYMENT_TOKEN_ADDRESS:-${PAYMENT_TOKEN_ADDRESS:-0x2bf6175361351Cca98453df5f81C6722b2cFc1f3}}"
+export VITE_BASE_ASSET_TOKEN_ADDRESS="${VITE_BASE_ASSET_TOKEN_ADDRESS:-${BASE_ASSET_TOKEN_ADDRESS:-0x60caEfD0027ce7440188109a73C9852145D551E7}}"
+export VITE_UNICHAIN_PAYMENT_TOKEN_ADDRESS="${VITE_UNICHAIN_PAYMENT_TOKEN_ADDRESS:-${UNICHAIN_PAYMENT_TOKEN_ADDRESS:-0x7d85bC6F0D5F36f2D432005B85bEbcfb652Cef07}}"
+export VITE_UNICHAIN_ASSET_TOKEN_ADDRESS="${VITE_UNICHAIN_ASSET_TOKEN_ADDRESS:-${UNICHAIN_ASSET_TOKEN_ADDRESS:-0xD62E88d0c025f37a90469f93fe8a84c8C092fB1f}}"
+export VITE_SEPOLIA_TUSD_ADDRESS="${VITE_SEPOLIA_TUSD_ADDRESS:-${SEPOLIA_PAYMENT_TOKEN_ADDRESS:-0xD9a2491813d9B70E8191f362A5E8dC53062c4B63}}"
+export VITE_SEPOLIA_TASSET_ADDRESS="${VITE_SEPOLIA_TASSET_ADDRESS:-${SEPOLIA_ASSET_TOKEN_ADDRESS:-0x2dE7e853Ee90B726C042f6f1de1D3893D71621C6}}"
 # Safe only because VITE_RC_ADDRESS is the local RC from the addresses file;
 # the UI's own two-factor gate also refuses the known live RC address.
 export VITE_EXPIRE_ENABLED=1

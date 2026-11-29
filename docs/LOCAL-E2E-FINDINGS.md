@@ -135,6 +135,9 @@ In an earlier run, the relay's immediate post-flow API check saw `awaitingLock` 
 ### F8 — One `PAYMENT_CLOSED` stage was not folded into the order flags
 In the 24-order run, `unichain-to-sepolia:race-loser` (`0x30f268ac…6443d`) is settled on-chain (RC `paymentClosed=true`, `assetClosed=true`) and its timeline contains both `PAYMENT_CLOSED` and `ASSET_CLOSED` stages, but the API row kept `paymentClosed=false` and reported `settling`. All other 23 orders matched their expected status. This is an indexer fold/event-ordering gap, not a contract failure; the on-chain receipt for the payment terminal succeeded and emitted `PAYMENT_CLOSED` with nonce 1.
 
+### Local faucet/token registry (fixed)
+The UI's bundled curated catalog contains the real testnet token addresses, which have no contract on the forks, so the faucet mint targeted non-existent tokens. In `VITE_LOCAL_E2E=1` mode, `ui/src/lib/config.ts` now supplies the six deterministic local token addresses and `ui/src/lib/tokenDisplay.ts` builds the curated registry from them. API-seeded rows with real testnet addresses are ignored in local mode, so the faucet shows only the locally mintable `tUSD` (6 dec) and `tASSET` (18 dec) per chain.
+
 ### Local wallet access
 `ui/src/wagmi.ts` now has a `VITE_LOCAL_E2E=1` mode (set by `scripts/local-e2e/start-ui.sh`) that clones all four chains with **only** the local Anvil RPC URLs in `rpcUrls.default.http` and `rpcUrls.public.http`, and installs a single local `http()` transport per chain with no public fallback. This is required because the local chain IDs collide with the real testnets: without it, MetaMask's add/switch-chain dialog would use the public testnet RPC and could send signatures to a real network. A wallet with those chains already cached must perform add/switch-chain again to pick up the local URLs.
 
