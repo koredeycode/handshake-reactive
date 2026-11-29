@@ -14,3 +14,6 @@ proof.md
 .vercel
 scripts/local-e2e/.local-*
 scripts/local-e2e/.deploy.log
+# Historic screenshot archive (67 files, ~6.5 MB). Curated judge-facing shots
+# live in docs/screenshots/ and are linked from the README.
+ui/screenshots/
