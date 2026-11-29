@@ -80,6 +80,27 @@ with a **15-entry timeline** whose head is the local Lasna `CREATED` tx `0xfeef9
 
 ---
 
+## 4b. Cross-chain routes, escrows and assets exercised
+
+The RC on Lasna arbitrates three origin chains; each chain has a **payment** and an **asset** escrow slot in the venue registry (6 escrows, 6 topics per chain + 1 Cron100 = 19 subscriptions). Local addresses are deterministic across fresh forks (same deployer nonce), but each address is chain-local.
+
+| Chain | Payment escrow | Asset escrow | Tokens used locally |
+|---|---|---|---|
+| Base Sepolia `84532` | `0x7D5C695d8f95B71F8f03AbB7Ec8a6c788e10AF0f` | `0xBa3e13eE7B837afeE82356ff9008E3e4950e87d1` | tUSD `0x2bf6175361351Cca98453df5f81C6722b2cFc1f3` (6 dec); `0xD62E88d0…fB1f` used only as unused-leg metadata, not deployed as a Base token |
+| Unichain Sepolia `1301` | `0x2bf6175361351Cca98453df5f81C6722b2cFc1f3` | `0x60caEfD0027ce7440188109a73C9852145D551E7` | `0xD62E88d0c025f37a90469f93fe8a84c8C092fB1f` — on-chain symbol **tUSD**, 6 dec (labelled `UNICHAIN_ASSET_TOKEN_ADDRESS` in the harness) |
+| Ethereum Sepolia `11155111` | `0xF11F3c9d39cBbd2E12eE3E548B08B9B5BB00DdDC` | `0xEbe1bd1c403158AA6A8375B7a63a87B47E8d08d0` | tUSD `0xD9a2491813d9B70E8191f362A5E8dC53062c4B63` (6 dec), tASSET `0x2dE7e853Ee90B726C042f6f1de1D3893D71621C6` (18 dec) |
+
+Routes actually exercised (one order per scenario, 4 of the 6 possible ordered chain pairs):
+
+| Scenario | Payment leg | Asset leg | Amounts |
+|---|---|---|---|
+| happy-settlement | Base tUSD `0x2bf6…c1f3` on escrow `0x7D5C…0f` | Unichain `0xD62E…fB1f` on escrow `0x60ca…1E7` | payment `100000000` base units (100 tUSD, 6 dec); asset `10000000000000000000` base units (relay used 18-dec formatting although that token has 6 dec — see F7) |
+| race-loser | Base tUSD on `0x7D5C…0f` | Sepolia tASSET `0x2dE7…21C6` on `0xEbe1…0d0`, two sellers | payment 100 tUSD; asset 10 tASSET (18 dec) per seller |
+| stalled-unresolved | Sepolia tUSD `0xD9a2…4B63` on `0xF11F…dDC` | Unichain `0xD62E…fB1f` metadata only (never locked) | payment 100 tUSD |
+| stalled-expiry | Sepolia tUSD on `0xF11F…dDC` | Base `0xD62E…fB1f` metadata only (never locked) | payment 100 tUSD |
+
+Not exercised: Unichain→Base, Unichain→Sepolia, and same-token pairs / role-reversed markets. The venue registry supports them, but this run did not simulate them.
+
 ## 5. Findings
 
 ### F1 — Local CORS rejection (fixed in this branch)
@@ -96,6 +117,9 @@ In an earlier run, the relay's immediate post-flow API check saw `awaitingLock` 
 
 ### F5 — Anvil time warps leak across scenarios
 `scenarioStalledExpiry` advances Lasna time by 400 s. Any later scenario computes its deadline from that warped chain time, so a 30-second order can still have a deadline minutes in the future in wall-clock terms. The unresolved-stalled scenario was therefore moved before any time warp so its UI state (`WAITING_FOR_EXPIRY`) could be screenshotted.
+
+### F7 — Relay uses 18-decimal asset amounts for a 6-decimal Unichain token
+`relay.mjs` hardcodes `ASSET_AMOUNT=10` parsed with 18 decimals (`10e18` base units). The Unichain asset-leg token `0xD62E…fB1f` is actually **tUSD with 6 decimals** on that fork, so the happy-settlement asset lock used `10e13` whole tokens rather than 10. The on-chain flow, RC fold and API statuses are unaffected (amounts are validated against terms on both sides), but the simulation's displayed amount for that leg is misleading. Fix would be to query `decimals()` per leg in the relay before `parseUnits`.
 
 ### F6 — Harness gotchas (documented, not product bugs)
 - Anvil children must share a live parent shell; otherwise they are killed between tool calls. `run-all.sh` solves this by running the entire simulation in one command.
