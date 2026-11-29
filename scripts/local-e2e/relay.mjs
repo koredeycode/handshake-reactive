@@ -8,9 +8,10 @@
  * and every endpoint's eth_chainId is verified before a single tx is sent.
  *
  * Matrix: all 6 ordered routes over base / unichain / sepolia, each running all
- * four scenarios below = 24 orders. Route labels look like `base-to-unichain`;
- * full scenario labels like `base-to-unichain:happy-settlement` seed the order
- * IDs and appear in the report.
+ * four scenarios below in BOTH market styles (open seller / named seller) =
+ * 48 orders. Route labels look like `base-to-unichain`; full scenario labels
+ * like `base-to-unichain:happy-settlement:named-seller` seed the order IDs and
+ * appear in the report.
  *
  * Scenarios (the RC requires the two legs of an order to live on DIFFERENT chains):
  *   happy-settlement   - both Locked logs relayed to react(), both release
@@ -21,7 +22,7 @@
  *                        refund callback + terminal.
  *   stalled-unresolved - payment only, deadline passed, NO decision.
  *
- * All 24 orders are created first with the 30s contract-minimum duration. Every
+ * All 48 orders are created first with the 60s contract-minimum duration. Every
  * lock / Locked-log relay and every happy/race flow completes before ONE Lasna
  * time warp; only then are the stalled-expiry orders expired.
  *
@@ -76,6 +77,13 @@ const SCENARIO_DEFS = Object.freeze([
   { kind: 'race', suffix: 'race-loser' },
   { kind: 'expiry', suffix: 'stalled-expiry' },
   { kind: 'unresolved', suffix: 'stalled-unresolved' },
+]);
+// Market style: `open` = address(0) seller in createOrder(); `named` = the
+// fixed local seller account. Both styles run every route x scenario, so the
+// full matrix is 6 routes x 4 scenarios x 2 styles = 48 orders.
+const SELLER_MODES = Object.freeze([
+  { key: 'open', suffix: 'open' },
+  { key: 'named', suffix: 'named-seller' },
 ]);
 
 /** Reject everything that is not exactly http://127.0.0.1:8545-8548/. */
@@ -519,7 +527,8 @@ function buildRoutes() {
         label, paymentKey, assetKey,
         paymentChainId: CHAIN_SPECS.find((s) => s.key === paymentKey).chainId,
         assetChainId: CHAIN_SPECS.find((s) => s.key === assetKey).chainId,
-        scenarioLabels: SCENARIO_DEFS.map((d) => `${label}:${d.suffix}`),
+        scenarioLabels: SCENARIO_DEFS.flatMap((d) =>
+          SELLER_MODES.map((m) => `${label}:${d.suffix}:${m.suffix}`)),
       });
     }
   }
@@ -561,7 +570,14 @@ async function orderSpec(ctx, scenario, paymentKey, assetKey, seller, durationSe
     a.token, assetAmount, BigInt(a.chainId), a.escrow,
     BigInt(durationSeconds),
   ] });
-  return { orderId, paymentLeg: p, assetLeg: a, data, paymentAmount, assetAmount };
+  // Named-seller orders require the payment lock's counterparty to be the
+  // seller; open orders use address(0) as the escrow's open marker. See
+  // HandshakeReactive.sol partiesMatch in _onLegLocked().
+  const paymentCounterparty = seller === ZERO_ADDRESS ? ZERO_ADDRESS : seller;
+  return {
+    orderId, paymentLeg: p, assetLeg: a, data, paymentAmount, assetAmount,
+    seller, paymentCounterparty,
+  };
 }
 
 async function createOrder(ctx, spec, label, txHashes) {
@@ -701,7 +717,7 @@ async function scenarioHappy(ctx, {
 
   const pLock = await mintApproveLock(ctx, {
     leg: pLeg, orderId: spec.orderId, amount: pAmount,
-    counterparty: ZERO_ADDRESS, depositor: buyer, termsHash, deadline: order[6],
+    counterparty: spec.paymentCounterparty, depositor: buyer, termsHash, deadline: order[6],
   }, txHashes, `${label}:payment`);
   const aLock = await mintApproveLock(ctx, {
     leg: aLeg, orderId: spec.orderId, amount: aAmount,
@@ -743,6 +759,7 @@ async function scenarioHappy(ctx, {
 
   return {
     scenario: label, orderId: spec.orderId,
+    sellerMode: spec.seller === ZERO_ADDRESS ? 'open' : 'named-seller', seller: spec.seller,
     paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
     paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'settled', txHashes, assertions,
@@ -777,7 +794,7 @@ async function scenarioRaceLoser(ctx, {
 
   const pLock = await mintApproveLock(ctx, {
     leg: pLeg, orderId: spec.orderId, amount: pAmount,
-    counterparty: ZERO_ADDRESS, depositor: buyer, termsHash, deadline: order[6],
+    counterparty: spec.paymentCounterparty, depositor: buyer, termsHash, deadline: order[6],
   }, txHashes, `${label}:payment`);
   const wLock = await mintApproveLock(ctx, {
     leg: aLeg, orderId: spec.orderId, amount: aAmount,
@@ -833,6 +850,7 @@ async function scenarioRaceLoser(ctx, {
 
   return {
     scenario: label, orderId: spec.orderId,
+    sellerMode: spec.seller === ZERO_ADDRESS ? 'open' : 'named-seller', seller: spec.seller,
     paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
     paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'settled', txHashes, assertions,
@@ -866,7 +884,7 @@ async function scenarioStalledExpiry(ctx, {
     const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
     const pLock = await mintApproveLock(ctx, {
       leg: pLeg, orderId: spec.orderId, amount: pAmount,
-      counterparty: ZERO_ADDRESS, depositor: ctx.accounts.buyer, termsHash, deadline: order[6],
+      counterparty: spec.paymentCounterparty, depositor: ctx.accounts.buyer, termsHash, deadline: order[6],
     }, txHashes, `${label}:payment`);
     await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${label}:react-payment-locked`, txHashes);
     const seen = await getOrder(ctx, spec.orderId);
@@ -904,6 +922,7 @@ async function scenarioStalledExpiry(ctx, {
 
   return {
     scenario: label, orderId: spec.orderId,
+    sellerMode: spec.seller === ZERO_ADDRESS ? 'open' : 'named-seller', seller: spec.seller,
     paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
     paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'refunded', txHashes, assertions, nonce: String(nonce),
@@ -933,7 +952,7 @@ async function scenarioStalledUnresolved(ctx, {
   const assetDecimals = await decimalsForLeg(ctx, aLeg);
   const pLock = await mintApproveLock(ctx, {
     leg: pLeg, orderId: spec.orderId, amount: pAmount,
-    counterparty: ZERO_ADDRESS, depositor: ctx.accounts.buyer, termsHash, deadline: order[6],
+    counterparty: spec.paymentCounterparty, depositor: ctx.accounts.buyer, termsHash, deadline: order[6],
   }, txHashes, `${label}:payment`);
   await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${label}:react-payment-locked`, txHashes);
   // No decision: main() warps Lasna once after all orders exist, but this order
@@ -941,6 +960,7 @@ async function scenarioStalledUnresolved(ctx, {
   assertions.push('payment seen, deadline passed, no decision — UI should derive STALLED');
   return {
     scenario: label, orderId: spec.orderId,
+    sellerMode: spec.seller === ZERO_ADDRESS ? 'open' : 'named-seller', seller: spec.seller,
     paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
     paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'awaitingLock', txHashes, assertions, nonce: '0',
@@ -957,6 +977,7 @@ async function scenarioStalledUnresolved(ctx, {
 async function checkApi(ctx, scenarios) {
   if (!ctx.apiUrl) return { enabled: false };
   const results = [];
+  const byId = new Map(scenarios.map((s) => [s.orderId, s]));
   for (const s of scenarios) {
     let found = null;
     for (let attempt = 0; attempt < 10 && !found; attempt++) {
@@ -967,7 +988,9 @@ async function checkApi(ctx, scenarios) {
       if (!found) await new Promise((r) => setTimeout(r, 1000));
     }
     results.push({
-      scenario: s.scenario, orderId: s.orderId, expectedStatus: s.expectedApiStatus,
+      scenario: s.scenario, orderId: s.orderId,
+      sellerMode: byId.get(s.orderId)?.sellerMode ?? null,
+      expectedStatus: s.expectedApiStatus,
       found: Boolean(found),
       status: found?.status ?? null,
       legs: (found?.legs ?? []).map((l) => ({ state: l.state, chainId: l.chainId })),
@@ -1066,6 +1089,11 @@ async function main() {
       chainIds: Object.fromEntries(CHAIN_SPECS.map((s) => [s.key, s.chainId])),
     },
     runId: ctx.runTag,
+    matrix: {
+      routes: routes.length, scenarios: SCENARIO_DEFS.length,
+      sellerModes: SELLER_MODES.map((m) => m.key),
+      orders: routes.length * SCENARIO_DEFS.length * SELLER_MODES.length,
+    },
     rcAddress: ctx.rcAddress,
     accounts: Object.fromEntries(Object.entries(ctx.accounts).map(([k, a]) => [k, a.address])),
     routes: routes.map((r) => ({
@@ -1094,21 +1122,30 @@ async function main() {
     report.venues = await ensureVenues(ctx);
     await bestEffortCoverDebt(ctx);
 
-    // One job per (route, scenario) = 6 routes x 4 scenarios = 24 orders. Each
-    // spec is built from the full route label so all order IDs are unique.
+    // One job per (route, scenario, market style) = 6 routes x 4 scenarios x
+    // 2 styles = 48 orders. Open orders use seller=address(0); named orders use
+    // the fixed local seller account. Every spec is built from the full label
+    // (including the style) so all 48 order IDs are unique.
     const jobs = [];
     for (const route of routes) {
       for (const def of SCENARIO_DEFS) {
-        const label = `${route.label}:${def.suffix}`;
-        jobs.push({
-          kind: def.kind, label, route: route.label,
-          paymentKey: route.paymentKey, assetKey: route.assetKey,
-          spec: await orderSpec(ctx, label, route.paymentKey, route.assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS),
-          txHashes: {}, assertions: [], order: null, result: null,
-        });
+        for (const mode of SELLER_MODES) {
+          const label = `${route.label}:${def.suffix}:${mode.suffix}`;
+          const seller = mode.key === 'named' ? ctx.accounts.seller.address : ZERO_ADDRESS;
+          jobs.push({
+            kind: def.kind, label, route: route.label, sellerMode: mode.key,
+            paymentKey: route.paymentKey, assetKey: route.assetKey,
+            spec: await orderSpec(ctx, label, route.paymentKey, route.assetKey, seller, ORDER_DURATION_SECONDS),
+            txHashes: {}, assertions: [], order: null, result: null,
+          });
+        }
       }
     }
-    log('matrix-ready', { routes: routes.length, orders: jobs.length, durationSeconds: ORDER_DURATION_SECONDS });
+    log('matrix-ready', {
+      routes: routes.length, orders: jobs.length,
+      scenarios: SCENARIO_DEFS.length, sellerModes: SELLER_MODES.map((m) => m.key),
+      durationSeconds: ORDER_DURATION_SECONDS,
+    });
 
     // Phase A: create ALL orders first so their 30s deadlines are aligned and
     // pass together in both chain time and wall-clock time.

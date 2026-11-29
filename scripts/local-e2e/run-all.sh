@@ -40,10 +40,10 @@ trap cleanup EXIT
 say "LOCAL E2E SIMULATION — $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 say "branch: $(git rev-parse --abbrev-ref HEAD)  head: $(git rev-parse --short HEAD)"
 
-say "1/8 starting four forked Anvil chains"
+say "1/9 starting four forked Anvil chains"
 run bash "${DIR}/start-chains.sh"
 
-say "2/8 funding local broadcast accounts and deploying RC + 6 escrows"
+say "2/9 funding local broadcast accounts and deploying RC + 6 escrows"
 DEPLOYER_ADDR="$(cast wallet address --account hs-deployer --password '')"
 DEFAULT_SENDER='0x1804c8AB1F12E6bbf3894d4083f33e07309d1f38'
 BALANCE_HEX='0x3635C9ADC5DEA00000' # 1000 ether, local Anvil only
@@ -55,7 +55,7 @@ done
 run bash "${DIR}/deploy-local.sh"
 
 # viem (used by API/UI/relay) rejects non-EIP-55 addresses. Normalize them.
-say "3/8 normalizing deployed addresses to EIP-55"
+say "3/9 normalizing deployed addresses to EIP-55"
 node - <<'NODE' >> "$RUN_LOG" 2>&1
 const fs = require('fs');
 const { getAddress } = require('/home/yusufakoredey/hackathons/handshake/api/node_modules/viem');
@@ -66,7 +66,7 @@ fs.writeFileSync(p, s);
 console.log('normalized:'); console.log(s);
 NODE
 
-say "4/8 starting local Postgres"
+say "4/9 starting local Postgres"
 sleep 5 # let a previous container release TCP 55432
 for attempt in 1 2 3; do
   if bash "${DIR}/start-postgres.sh" 2>&1 | tee -a "$RUN_LOG"; then break; fi
@@ -74,23 +74,26 @@ for attempt in 1 2 3; do
   sleep 5
 done
 
-say "5/8 starting API with local RPC/WS + local DB"
+say "5/9 starting API with local RPC/WS + local DB"
 run bash "${DIR}/start-api.sh"
 
-say "6/8 starting UI against local API and RPCs"
+say "6/9 starting UI against local API and RPCs"
 run bash "${DIR}/start-ui.sh"
 
-say "7/8 simulating buyer/seller flows and relaying cross-chain logs"
+say "7/9 simulating buyer/seller flows and relaying cross-chain logs"
 sleep 8
 run node "${DIR}/relay.mjs" --api-url http://127.0.0.1:8080
 sleep 70 # let the 60s order deadlines pass in wall-clock time for the UI
 
-say "8/8 verifying indexer and capturing UI evidence"
+say "8/9 verifying indexer and capturing UI evidence"
 run bash "${DIR}/verify-api.sh"
 run node "${DIR}/capture-ui.cjs"
+
+say "9/9 auditing order hashes, statuses and leg states"
+run node "${DIR}/audit-orders.mjs" --api-url http://127.0.0.1:8080
 
 say "DONE — screenshots in docs/screenshots/local-e2e/, run log at ${RUN_LOG}"
 if [[ "${KEEP_LOCAL:-0}" == "1" ]]; then
   say "LOCAL STACK LEFT RUNNING: UI 5173, API 8080, RPC 8545-8548, DB 55432"
-  sleep 86400
+  sleep "${HOLD_SECONDS:-86400}"
 fi

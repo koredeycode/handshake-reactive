@@ -201,3 +201,34 @@ During the local e2e run both buyer and seller browsers received SSE `notificati
 
 ### F12 — Cached public RPC kept the wallet at zero balance (UI prompt added)
 `VITE_LOCAL_E2E=1` already gives wagmi local chain objects with only the four `127.0.0.1` RPCs, but a wallet that had previously cached chain id `5318007`, `84532`, `1301` or `11155111` from the public testnet treats `wallet_switchEthereumChain` as already satisfied and never re-prompts for the RPC. The UI wallet panel then shows local balances from the local API while the wallet shows 0 and rejects sends with "Gas balance is not enough". `ui/src/components/Shell.tsx` now renders a compact, dismissible banner only in local mode, directly under the header. It names the active chain id and exact local RPC URL (from `useChainId()` plus a small map mirroring `wagmi.ts`, including `VITE_*_RPC` overrides), explains the mismatch, and offers **Add/update local network**, which calls `wallet_addEthereumChain` through a narrow `window.ethereum` cast with full chain params and shows "Added" or the wallet's error inline. It never auto-switches chains, and the banner is compiled out of production builds. The copy also tells users to edit the RPC URL manually when the network is already listed, since many wallets will not overwrite an existing network. No wagmi/config change, no transaction, no commit.
+
+---
+
+## 9. Full stress re-run — 6 routes x 4 scenarios x 2 market styles
+
+Re-ran the whole stack from clean forks/DB with `KEEP_LOCAL=1 HOLD_SECONDS=0 bash scripts/local-e2e/run-all.sh`.
+
+- **48 orders**, **541 local transactions**, all on `127.0.0.1:8545-8548`.
+- 6 ordered routes (all three asset pairs, both directions), 4 scenarios each, and **both market styles**: 24 `open` (seller `address(0)`) + 24 `named-seller` (fixed local seller account).
+- Named-seller orders use the seller as the payment lock counterparty and as the only valid asset-lock depositor, matching `_onLegLocked()` in `HandshakeReactive.sol`.
+- `verify-api.sh`: ALL CHECKS PASSED; screenshot harness: 10 captures, 0 skips/violations/page errors.
+- On-chain spot check (RC `getOrder`/`isClosed` and escrow `getLeg`) matched the API for settled, race, refunded and awaiting-lock samples.
+
+### Audit (`scripts/local-e2e/audit-orders.mjs`, `.local-order-audit.json`)
+
+| Check | Result |
+|---|---|
+| Orders found on API | 48 / 48 |
+| `status` == scenario `expectedApiStatus` | 48 / 48 (24 settled, 12 refunded, 12 awaitingLock) |
+| Required tx hashes present in `legs`/`timeline` | 204 / 204 |
+| Leg states match scenario outcome | 48 / 48 |
+| Protocol violations | 0 |
+| `relay --api` verification | 48 / 48 |
+
+168 mint/approve hashes are intentionally absent from order data (no indexed order event). 12 `react-loser-refunded` react hashes are also absent because that react is an idempotent no-op on an already-closed order (receipt has **zero logs**), so no `OrderStateChanged` exists to index. No required hash is missing.
+
+### F13 — Base indexer ignored local escrow overrides (fixed)
+`api/src/contracts.ts` hard-coded the **live** Base escrow addresses while Unichain/Sepolia honored their env overrides. In local mode the Base indexer subscribed to the live testnet addresses and indexed **zero** local Base events: all 16 orders with a Base payment leg and all 16 with a Base asset leg had empty timelines/legs, and 8 orders reported `settling` instead of `settled`. Base now resolves `BASE_PAYMENT_ESCROW_ADDRESS`/`PAYMENT_ESCROW_ADDRESS` and `BASE_ASSET_ESCROW_ADDRESS`/`ASSET_ESCROW_ADDRESS` exactly like the other chains; with no overrides, production still uses `DEPLOYMENTS` unchanged. After the fix all 204 required hashes were present.
+
+### F14 — Concurrent folds resurrected stale leg/status (fixed)
+`api/src/indexer/indexer.ts` dispatches each WS log with `void handleLog(...)`, so a Lasna RC stage arriving milliseconds after an escrow terminal event could read the same pre-event snapshot and commit last. That resurrected a refunded payment leg as `locked` (12 expired orders) and left 8 race orders at `settling` even though the on-chain settlement was complete and the terminal event had been folded (its outbox draft existed). `api/src/indexer/ingest.ts` now serializes folds **per order** with a keyed promise queue; unrelated orders still ingest in parallel. After the fix: 48/48 status matches, 48/48 leg-state matches, 0 protocol violations. This is a real indexer correctness fix, not just a harness workaround.
