@@ -125,6 +125,16 @@ final pass. Two 5/5 bundles are fully decoded below.
 | PaymentReleased | Ethereum Sepolia | `0xb72256c8d3fd21d7f93299f01bb9aa69c0c71a77cb9e24ac92efab0c9f6e786e` |
 | AssetReleased | Unichain Sepolia | `0x55cb1b489645424dc8e94be94e44924a376c7cbd8fad940dec47d6907228c18b` |
 
+### Refund loop: payment-only timeout (`0x4444…4444`)
+
+Order `0x4444444444444444444444444444444444444444444444444444444444444444`: the buyer locked payment on Base Sepolia, no seller locked the asset, and the cron sweep refunded the payment without a manual call. All three hashes below were re-verified from their on-chain receipts on 2026-11-30.
+
+| Hop | Chain | Tx hash |
+|---|---|---|
+| PaymentLocked | Base Sepolia | `0x01a526e4a05814a828d3c88d5d55b26fa1a0d5d74a6afc3dfb85065699c1bd67` |
+| Cron-driven refund decision (CallbackRequest + OrderStateChanged) | Lasna | `0x6e373ced02f971e4ca522761a5538eed37765a77f8aeb75888e5126eb2077dca` |
+| PaymentRefunded | Base Sepolia | `0x68d6a8abb1419addd8c6ef59bda98eeb7c174c7c14ab674b68811a1d9e90033c` |
+
 Reproduce: `python3 scripts/proof-range.py <orderId>` prints tight per-chain
 block ranges; pass those as `PROOF_FROM_BLOCK_<chainId>` env vars to
 `bash scripts/proof.sh <orderId>`. No fabricated hashes — missing events fail the
