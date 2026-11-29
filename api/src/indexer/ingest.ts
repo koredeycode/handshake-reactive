@@ -242,7 +242,30 @@ function hasAuthoritativeTerms(terms: HydratedTerms | undefined): boolean {
  * Terms hydration is a best-effort read outside the transaction: the RC holds
  * the full tuple while OrderStateChanged carries only the stage.
  */
+/**
+ * Serialize folds per order. WS `onData` dispatches each log with `void`, and a
+ * Lasna RC stage can arrive milliseconds after an escrow terminal event. Two
+ * overlapping transactions both read the pre-event snapshot, so the later
+ * commit resurrects stale leg state / status (e.g. a refunded payment leg back
+ * to `locked`, or a settled order back to `settling`). Queueing by order keeps
+ * the fold monotonic without throttling unrelated orders.
+ */
+const ingestQueues = new Map<string, Promise<unknown>>();
+
 export async function ingestLog(event: DecodedEvent, blockTimestamp?: Date): Promise<PublishedEvent[]> {
+  const key = event.orderId
+    ? `order:${event.orderId.toLowerCase()}`
+    : `event:${event.chainId}:${event.txHash}:${event.logIndex}`;
+  const previous = ingestQueues.get(key) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(() => ingestLogUnlocked(event, blockTimestamp));
+  ingestQueues.set(key, current);
+  void current.finally(() => {
+    if (ingestQueues.get(key) === current) ingestQueues.delete(key);
+  }).catch(() => undefined);
+  return current;
+}
+
+async function ingestLogUnlocked(event: DecodedEvent, blockTimestamp?: Date): Promise<PublishedEvent[]> {
   const now = blockTimestamp ?? new Date();
   let published: PublishedEvent[] = [];
   const created = isCreatedEvent(event);

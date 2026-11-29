@@ -5,7 +5,12 @@ import type { Hex } from 'viem'
 import bundledTokenCatalog from './tokens.json'
 import { fetchTokens, useApiBaseUrl, type ApiTokenRow } from './api'
 import { CHAIN_LABELS, chainKeyFromId, type ChainKey, type TradingChainKey } from './chains'
-import { SEPOLIA_TOKEN_ADDRESSES } from './config'
+import {
+  LOCAL_E2E,
+  LOCAL_TOKEN_REGISTRY,
+  SEPOLIA_TOKEN_ADDRESSES,
+  type LocalTokenEntry,
+} from './config'
 import { truncate } from './format'
 import type { Order } from './types'
 
@@ -73,8 +78,26 @@ function staticRegistry(): TokenRegistry {
   return registry
 }
 
-/** Shared immutable baseline: bundled metadata is correct from first paint. */
-const CURATED_REGISTRY = staticRegistry()
+/** Local forks: use the deployed test tokens instead of the real-testnet catalog. */
+function localRegistry(): TokenRegistry {
+  const listOf = (entries: LocalTokenEntry[]): Record<string, TokenDisplayEntry> =>
+    Object.fromEntries(
+      entries.map((entry) => [entry.address.toLowerCase(), { ...entry, verified: true }]),
+    )
+  return {
+    base: listOf(LOCAL_TOKEN_REGISTRY.base),
+    unichain: listOf(LOCAL_TOKEN_REGISTRY.unichain),
+    sepolia: listOf(LOCAL_TOKEN_REGISTRY.sepolia),
+  }
+}
+
+/** Curated baseline: bundled metadata for production, local addresses for forks. */
+function curatedRegistry(): TokenRegistry {
+  return LOCAL_E2E ? localRegistry() : staticRegistry()
+}
+
+/** Shared immutable baseline: curated metadata is correct from first paint. */
+const CURATED_REGISTRY = curatedRegistry()
 
 /**
  * Curated metadata from tokens.json plus the persisted API catalog. Custom
@@ -93,6 +116,11 @@ function mergeApiCatalog(staticRegistry: TokenRegistry, rows: ApiTokenRow[]): To
     // Bundled curated metadata is authoritative. Never let a later API row
     // flip a symbol/decimals/verified state that was already correct at paint.
     if (Object.keys(merged[chain]).some((key) => key.toLowerCase() === row.address.toLowerCase())) continue
+    // Local E2E only: the API seed still contains the real testnet token
+    // addresses, which have no contract on the forks. Never offer them in the
+    // local faucet/picker — only the six deterministically deployed tokens are
+    // mintable here.
+    if (LOCAL_E2E) continue
     const symbol = row.symbol ?? truncate(row.address, 6, 4)
     merged[chain][row.address] = {
       name: symbol,
@@ -119,7 +147,7 @@ export function useTokenRegistry() {
     // the background. The initialData prevents any visual flash while it does.
     initialDataUpdatedAt: 0,
     queryFn: async () => {
-      const curated = staticRegistry()
+      const curated = curatedRegistry()
       try {
         return mergeApiCatalog(curated, (await fetchTokens({}, base)).tokens)
       } catch {

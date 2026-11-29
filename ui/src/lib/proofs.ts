@@ -168,6 +168,17 @@ export interface HopStep {
   chain: ChainKey
   event?: ProofEvent
   note?: string
+  /** A terminal refund of a payment-only order: no asset hop can ever exist. */
+  notApplicable?: boolean
+}
+
+/**
+ * A payment-only order that ended in refund has no asset leg at all: the
+ * unlock/release rows in the fixed five-step trail are not pending, they are
+ * inapplicable. Keep this in one place so the timeline and proof bundle agree.
+ */
+export function assetLockNotApplicable(order?: Order | null, proof?: ProofData | null): boolean {
+  return !!order?.refundRequested && !order.assetSeen && !proof?.assetLocked
 }
 
 export function buildHops(
@@ -180,29 +191,39 @@ export function buildHops(
   // refunded one.
   const refundMode = !!order?.refundRequested
   const open = !!order && isZeroAddress(order.seller)
+  const noAsset = assetLockNotApplicable(order, proof)
   const paymentTitle = refundMode ? 'Payment refunded' : open ? 'Payment to winner' : 'Payment released'
-  const closing: Array<[string, string, ChainKey, ProofEvent | undefined]> = refundMode
+  const closing: Array<Pick<HopStep, 'key' | 'title' | 'chain' | 'event' | 'note' | 'notApplicable'>> = refundMode
     ? [
-        ['paymentRefund', paymentTitle, chainKeys.payment, proof?.paymentRefunded],
-        ['assetRefund', 'Asset refunded', chainKeys.asset, proof?.assetRefunded],
+        { key: 'paymentRefund', title: paymentTitle, chain: chainKeys.payment, event: proof?.paymentRefunded },
+        {
+          key: 'assetRefund',
+          title: noAsset ? 'No asset refund needed' : 'Asset refunded',
+          chain: chainKeys.asset,
+          event: proof?.assetRefunded,
+          note: noAsset ? 'No asset was locked, so there is nothing to return on the asset chain.' : undefined,
+          notApplicable: noAsset,
+        },
       ]
     : [
-        ['paymentRelease', paymentTitle, chainKeys.payment, proof?.paymentReleased],
-        ['assetRelease', 'Asset released', chainKeys.asset, proof?.assetReleased],
+        { key: 'paymentRelease', title: paymentTitle, chain: chainKeys.payment, event: proof?.paymentReleased },
+        { key: 'assetRelease', title: 'Asset released', chain: chainKeys.asset, event: proof?.assetReleased },
       ]
   const loserRefund = refundMode ? undefined : proof?.raceLoserRefund
 
   return [
     { n: '01', key: 'paymentLocked', title: 'Payment locked', chain: chainKeys.payment, event: proof?.paymentLocked },
-    { n: '02', key: 'assetLocked', title: open ? 'Asset locked by winner' : 'Asset locked', chain: chainKeys.asset, event: proof?.assetLocked },
+    {
+      n: '02',
+      key: 'assetLocked',
+      title: noAsset ? 'No asset lock — order expired' : open ? 'Asset locked by winner' : 'Asset locked',
+      chain: chainKeys.asset,
+      event: proof?.assetLocked,
+      note: noAsset ? 'The deadline passed before any seller locked the asset; no transaction exists.' : undefined,
+      notApplicable: noAsset,
+    },
     { n: '03', key: 'reactive', title: 'Settlement decision', chain: 'lasna', event: proof?.reactive },
-    ...closing.map(([key, title, chain, event], i) => ({
-      n: i === 0 ? '04' : '05',
-      key,
-      title,
-      chain,
-      event,
-    })),
+    ...closing.map((step, i) => ({ n: i === 0 ? '04' : '05', ...step })),
     ...(loserRefund ? [{
       n: '06',
       key: 'raceLoserRefund',
@@ -219,7 +240,8 @@ function markdownRow(step: HopStep): string {
   const hashCell = hash ? `\`${hash}\`` : '—'
   const explorerCell = url ? `[${EXPLORER_NAMES[step.chain]}](${url})` : '—'
   const block = step.event ? `${step.event.blockNumber.toString()} @ ${formatTimestamp(step.event.timestamp)}` : '—'
-  return `| ${step.n} ${step.title} | ${CHAIN_LABELS[step.chain]} | ${hashCell} | ${block} | ${explorerCell} |`
+  const label = `${step.n} ${step.title}${step.note ? ` — ${step.note}` : ''}`
+  return `| ${label} | ${CHAIN_LABELS[step.chain]} | ${hashCell} | ${block} | ${explorerCell} |`
 }
 
 export function buildProofMarkdown(

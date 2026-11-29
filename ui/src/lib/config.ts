@@ -37,6 +37,86 @@ export const SEPOLIA_TOKEN_ADDRESSES = {
     import.meta.env.VITE_SEPOLIA_TASSET_ADDRESS || '0x9ffd2f7795fa3c029548c9faeac8da5cdb79047d',
 } as const
 
+/** True only for a UI bundled against the local Anvil E2E stack. */
+export const LOCAL_E2E = import.meta.env.VITE_LOCAL_E2E === '1'
+
+/** Deploy-provided local addresses; generic lookup keeps undeclared VITE_* keys typed. */
+function localEnvAddress(key: string, fallback: string): string {
+  return (import.meta.env[key as keyof ImportMetaEnv] as string | undefined) || fallback
+}
+
+export interface LocalTokenEntry {
+  address: string
+  symbol: string
+  decimals: number
+  name: string
+  mark: string
+  color: string
+}
+
+/**
+ * Tokens deployed on the local forks. tokens.json holds real testnet addresses
+ * that do not exist on Anvil, so LOCAL_E2E builds its registry from these.
+ * The Unichain overrides follow the venue's role names: its payment token was
+ * deployed as tASSET and its asset token as tUSD (see deploy-local.sh).
+ */
+export const LOCAL_TOKEN_REGISTRY: Record<TradingChainKey, LocalTokenEntry[]> = {
+  base: [
+    {
+      address: localEnvAddress('VITE_BASE_PAYMENT_TOKEN_ADDRESS', '0x2bf6175361351Cca98453df5f81C6722b2cFc1f3'),
+      symbol: 'tUSD',
+      decimals: 6,
+      name: 'Test USD',
+      mark: 'US',
+      color: '#e11d62',
+    },
+    {
+      address: localEnvAddress('VITE_BASE_ASSET_TOKEN_ADDRESS', '0x60caEfD0027ce7440188109a73C9852145D551E7'),
+      symbol: 'tASSET',
+      decimals: 18,
+      name: 'Test Asset',
+      mark: 'AS',
+      color: '#4f46e5',
+    },
+  ],
+  unichain: [
+    {
+      address: localEnvAddress('VITE_UNICHAIN_PAYMENT_TOKEN_ADDRESS', '0x7d85bC6F0D5F36f2D432005B85bEbcfb652Cef07'),
+      symbol: 'tASSET',
+      decimals: 18,
+      name: 'Test Asset',
+      mark: 'AS',
+      color: '#4f46e5',
+    },
+    {
+      address: localEnvAddress('VITE_UNICHAIN_ASSET_TOKEN_ADDRESS', '0xD62E88d0c025f37a90469f93fe8a84c8C092fB1f'),
+      symbol: 'tUSD',
+      decimals: 6,
+      name: 'Test USD',
+      mark: 'US',
+      color: '#e11d62',
+    },
+  ],
+  sepolia: [
+    {
+      address: localEnvAddress('VITE_SEPOLIA_TUSD_ADDRESS', '0xD9a2491813d9B70E8191f362A5E8dC53062c4B63'),
+      symbol: 'tUSD',
+      decimals: 6,
+      name: 'Test USD',
+      mark: 'US',
+      color: '#e11d62',
+    },
+    {
+      address: localEnvAddress('VITE_SEPOLIA_TASSET_ADDRESS', '0x2dE7e853Ee90B726C042f6f1de1D3893D71621C6'),
+      symbol: 'tASSET',
+      decimals: 18,
+      name: 'Test Asset',
+      mark: 'AS',
+      color: '#4f46e5',
+    },
+  ],
+}
+
 const env = import.meta.env
 
 function chainFallback(key: TradingChainKey, proxy: string, scanFromBlock = 0): CatalogChain {

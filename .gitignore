@@ -12,3 +12,5 @@ latency.csv
 proof.md
 *.tsbuildinfo
 .vercel
+scripts/local-e2e/.local-*
+scripts/local-e2e/.deploy.log

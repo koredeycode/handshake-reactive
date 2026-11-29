@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
 import { useAccount } from 'wagmi'
 import {
   TOAST_NOTIFICATION_KINDS,
@@ -46,6 +47,9 @@ interface RealtimeState {
   unreadCount: number
   acknowledge: (id: string) => void
   clearNotifications: () => void
+  /** Persistent preference for the new-notification cue; sound starts ON. */
+  soundEnabled: boolean
+  setSoundEnabled: (value: boolean) => void
 }
 
 const EMPTY_STATE: RealtimeState = {
@@ -61,6 +65,8 @@ const EMPTY_STATE: RealtimeState = {
   unreadCount: 0,
   acknowledge: () => undefined,
   clearNotifications: () => undefined,
+  soundEnabled: true,
+  setSoundEnabled: () => undefined,
 }
 
 const RealtimeContext = createContext<RealtimeState>(EMPTY_STATE)
@@ -99,6 +105,63 @@ const ORDER_EVENTS = new Set<SseEventName>([
   'order.refunded',
 ])
 
+const SOUND_KEY = 'handshake:notificationSound'
+
+type AudioContextCtor = typeof AudioContext
+
+/** One lazily created context, shared by every cue; never created on the server. */
+let sharedAudioContext: AudioContext | null = null
+/** Browsers only allow audio after a gesture; the first gesture unlocks it. */
+let userInteracted = false
+
+/**
+ * Short, quiet Web Audio cue for a genuinely new notification. Everything is
+ * best-effort: if autoplay is blocked, audio is unavailable, or the context
+ * fails for any reason, we simply stay silent and never touch the UI flow.
+ */
+function playNotificationCue(kind: NotificationKind): void {
+  if (typeof window === 'undefined') return
+  try {
+    const AudioCtor: AudioContextCtor | undefined =
+      window.AudioContext ??
+      (window as typeof window & { webkitAudioContext?: AudioContextCtor }).webkitAudioContext
+    if (!AudioCtor) return
+    const activation = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation
+    const ctx = sharedAudioContext ?? (sharedAudioContext = new AudioCtor())
+    // If the context is already running, autoplay is allowed. Otherwise require
+    // a real gesture/unlock before trying to resume; never block on the promise.
+    if (ctx.state !== 'running' && !userInteracted && !activation?.hasBeenActive) return
+
+    const emit = () => {
+      try {
+        if (ctx.state !== 'running') return
+        const now = ctx.currentTime
+        const oscillator = ctx.createOscillator()
+        const gain = ctx.createGain()
+        oscillator.type = 'sine'
+        // A gentle two-tone: settled rises, refunded sits lower, others neutral.
+        const base = kind === 'settled' ? 660 : kind === 'refunded' ? 440 : 540
+        oscillator.frequency.setValueAtTime(base, now)
+        if (kind === 'settled') oscillator.frequency.setValueAtTime(base * 1.25, now + 0.07)
+        gain.gain.setValueAtTime(0.0001, now)
+        gain.gain.exponentialRampToValueAtTime(0.045, now + 0.018)
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16)
+        oscillator.connect(gain)
+        gain.connect(ctx.destination)
+        oscillator.start(now)
+        oscillator.stop(now + 0.18)
+      } catch {
+        // Audio must never break notification handling.
+      }
+    }
+
+    if (ctx.state === 'running') emit()
+    else void ctx.resume().then(emit).catch(() => undefined)
+  } catch {
+    // Audio must never break notification handling.
+  }
+}
+
 /**
  * The one EventSource for the whole app. Named listeners patch the relevant
  * `['order', id]` cache entry immediately and schedule one debounced REST
@@ -108,6 +171,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const baseUrl = useApiBaseUrl()
   const { address } = useAccount()
+  const navigate = useNavigate()
   const [status, setStatus] = useState<RealtimeStatus>('connecting')
   const [lastEventId, setLastEventId] = useState<number | null>(null)
   const [lastEventAt, setLastEventAt] = useState<number | null>(null)
@@ -117,10 +181,57 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const [keeperStatuses, setKeeperStatuses] = useState<Record<number, SseKeeperStatus>>({})
   const [notifications, setNotifications] = useState<RealtimeNotification[]>([])
   const [reconnectKey, setReconnectKey] = useState(0)
+  const [soundEnabled, setSoundEnabledState] = useState(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      return window.localStorage.getItem(SOUND_KEY) !== 'off'
+    } catch {
+      return true
+    }
+  })
 
   const seenIds = useRef(new Set<number>())
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const lastMessageAt = useRef(Date.now())
+  /** Outbox cursor from the latest hello/resync; only frames beyond it are new. */
+  const baselineCursor = useRef<number | null>(null)
+  const knownNotificationIds = useRef(new Set<string>())
+  const soundedIds = useRef(new Set<string>())
+  const acknowledgedIds = useRef(new Set<string>())
+  const soundEnabledRef = useRef(soundEnabled)
+  const navigateRef = useRef(navigate)
+  const acknowledgeRef = useRef<(id: string) => void>(() => undefined)
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled
+  }, [soundEnabled])
+
+  useEffect(() => {
+    navigateRef.current = navigate
+  }, [navigate])
+
+  // Unlock Web Audio on the first real gesture. No listener, no sound.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mark = () => { userInteracted = true }
+    window.addEventListener('pointerdown', mark, { once: true, passive: true })
+    window.addEventListener('keydown', mark, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', mark)
+      window.removeEventListener('keydown', mark)
+    }
+  }, [])
+
+  const setSoundEnabled = useCallback((value: boolean) => {
+    setSoundEnabledState(value)
+    soundEnabledRef.current = value
+    if (typeof window === 'undefined') return
+    try {
+      window.localStorage.setItem(SOUND_KEY, value ? 'on' : 'off')
+    } catch {
+      // Storage may be unavailable (private mode); the in-memory toggle still works.
+    }
+  }, [])
 
   const scheduleInvalidate = useCallback((keys: QueryKey[]) => {
     for (const key of keys) {
@@ -179,6 +290,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       setLastEventAt(Date.now())
 
       if (name === 'hello') {
+        // The hello cursor is the outbox tip at connection time. Anything at or
+        // below it is history (initial load or Last-Event-ID replay), not a new
+        // notification — so it must never cue audio.
+        baselineCursor.current = cursor
         setStatus('open')
         if (data.statusCounts && typeof data.statusCounts === 'object') {
           queryClient.setQueryData(queryKeys.statusCounts(), data.statusCounts)
@@ -190,6 +305,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         return
       }
       if (name === 'resync') {
+        // A resync means the cursor expired / replay was skipped. Reset the
+        // baseline so stale frames from the old cursor cannot look "new".
+        baselineCursor.current = cursor
         void queryClient.invalidateQueries()
         setResyncedAt(Date.now())
         return
@@ -215,11 +333,36 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         const notification = data as unknown as SseNotification
         if (!notification.id || !TOAST_NOTIFICATION_KINDS.has(notification.kind)) return
         const item = notificationFromSse(notification)
+        const alreadyKnown = knownNotificationIds.current.has(item.id)
         setNotifications((current) => {
           if (current.some((entry) => entry.id === item.id)) return current
           return [item, ...current].slice(0, 50)
         })
-        notificationToast({ id: item.id, title: item.title, body: item.body, orderId: item.orderId })
+        knownNotificationIds.current.add(item.id)
+
+        // Cue only for frames published after the connection's baseline,
+        // seen for the first time, and not already acknowledged by the user.
+        const baseline = baselineCursor.current
+        const isNew = baseline !== null && cursor > baseline
+        if (
+          isNew &&
+          !alreadyKnown &&
+          !acknowledgedIds.current.has(item.id) &&
+          !soundedIds.current.has(item.id) &&
+          soundEnabledRef.current
+        ) {
+          soundedIds.current.add(item.id)
+          playNotificationCue(notification.kind)
+        }
+
+        notificationToast({
+          id: item.id,
+          title: item.title,
+          body: item.body,
+          orderId: item.orderId,
+          onNavigate: (to) => navigateRef.current(to),
+          onView: (id) => acknowledgeRef.current(id),
+        })
         scheduleInvalidate([queryKeys.notifications()])
         return
       }
@@ -273,8 +416,13 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   }, [address, baseUrl, queryClient, reconnectKey, scheduleInvalidate])
 
   const acknowledge = useCallback((id: string) => {
+    acknowledgedIds.current.add(id)
     setNotifications((current) => current.map((item) => (item.id === id ? { ...item, read: true } : item)))
   }, [])
+
+  useEffect(() => {
+    acknowledgeRef.current = acknowledge
+  }, [acknowledge])
 
   const clearNotifications = useCallback(() => setNotifications([]), [])
 
@@ -300,7 +448,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     unreadCount: notifications.filter((item) => !item.read).length,
     acknowledge,
     clearNotifications,
-  }), [status, lastEventId, lastEventAt, isStale, staleReason, resyncedAt, delayedChains, keeperStatuses, notifications, acknowledge, clearNotifications])
+    soundEnabled,
+    setSoundEnabled,
+  }), [status, lastEventId, lastEventAt, isStale, staleReason, resyncedAt, delayedChains, keeperStatuses, notifications, acknowledge, clearNotifications, soundEnabled, setSoundEnabled])
 
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>
 }

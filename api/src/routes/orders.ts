@@ -9,6 +9,10 @@ export const orderRoutes = new Hono();
 const listQuery = z.object({
   status: z.string().optional(),
   chain: z.coerce.number().int().positive().optional(),
+  // Wallet-scoped keyset pagination for "My orders". Matching is case-insensitive
+  // because the DB stores checksummed addresses but wallets/clients may send
+  // lowercase. The cursor still keys on orderId, so pages never skip or repeat.
+  wallet: z.string().regex(/^0x[0-9a-fA-F]{40}$/).optional(),
   cursor: z.string().default(''),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
@@ -16,10 +20,18 @@ const listQuery = z.object({
 orderRoutes.get('/orders', async (c) => {
   const parsed = listQuery.safeParse(c.req.query());
   if (!parsed.success) return c.json({ error: 'invalid query', issues: parsed.error.flatten() }, 400);
-  const { status, chain, cursor, limit } = parsed.data;
+  const { status, chain, wallet, cursor, limit } = parsed.data;
   const conditions = [];
   if (status) conditions.push(eq(orders.status, status));
   if (chain) conditions.push(or(eq(orders.paymentChainId, chain), eq(orders.assetChainId, chain)));
+  if (wallet) {
+    const lower = wallet.toLowerCase();
+    conditions.push(or(
+      sql`lower(${orders.buyer}) = ${lower}`,
+      sql`lower(${orders.seller}) = ${lower}`,
+      sql`lower(${orders.winner}) = ${lower}`,
+    ));
+  }
   if (cursor) conditions.push(gt(orders.orderId, cursor));
   const rows = await db.select().from(orders)
     .where(conditions.length ? and(...conditions) : undefined)

@@ -66,7 +66,7 @@ export function httpUrlFor(chainId: number): string {
 export function isAllowedOrigin(origin: string): boolean {
   try {
     const url = new URL(origin);
-    if (url.protocol !== 'https:' && url.hostname !== 'localhost') return false;
+    if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return false;
     const configured = env.CORS_ORIGINS.split(',')
       .map((item) => item.trim().toLowerCase())
       .filter(Boolean);

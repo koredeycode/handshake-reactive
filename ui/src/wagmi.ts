@@ -1,6 +1,6 @@
 import { walletConnect } from '@wagmi/connectors'
 import { createConfig, fallback, http, injected, type CreateConnectorFn } from 'wagmi'
-import { shouldThrow as viemShouldThrow } from 'viem'
+import { shouldThrow as viemShouldThrow, type Chain } from 'viem'
 import { baseSepolia } from 'viem/chains'
 import { ethereumSepolia, lasna, unichainSepolia } from './lib/chains'
 
@@ -34,6 +34,53 @@ function failoverFast(error: Error): boolean {
 }
 
 const RPC_TIMEOUT = 12_000
+
+/**
+ * E2E-only, local-fork mode. Only scripts/local-e2e/start-ui.sh sets this to
+ * '1'. When it is anything else the production config below is unchanged.
+ */
+const LOCAL_E2E = import.meta.env.VITE_LOCAL_E2E === '1'
+
+/** One Anvil fork per chain; never a public testnet URL in local mode. */
+const localRpcUrls = {
+  lasna: import.meta.env.VITE_LASNA_RPC || 'http://127.0.0.1:8545',
+  base: import.meta.env.VITE_BASE_RPC || 'http://127.0.0.1:8546',
+  unichain: import.meta.env.VITE_UNICHAIN_RPC || 'http://127.0.0.1:8547',
+  sepolia: import.meta.env.VITE_SEPOLIA_RPC || 'http://127.0.0.1:8548',
+} as const
+
+/**
+ * An injected wallet reads `rpcUrls` from the chain object when it renders
+ * wallet_addEthereumChain / wallet_switchEthereumChain. Overriding only the
+ * viem transport is not enough: the PUBLIC list must be replaced too, because
+ * the fork chain ids collide with real testnets and a wallet could otherwise
+ * sign a local-only transaction for the real network.
+ *
+ * Both `default` and `public` become the single Anvil URL, and local mode
+ * installs one `http()` transport per chain with no `fallback()`: if a fork is
+ * down the app fails locally instead of leaking a signature to a public RPC.
+ */
+function localChain<C extends Chain>(chain: C, rpcUrl: string): C {
+  return {
+    ...chain,
+    rpcUrls: {
+      ...chain.rpcUrls,
+      default: { http: [rpcUrl] },
+      public: { http: [rpcUrl] },
+    },
+  } as C
+}
+
+const localLasna = localChain(lasna, localRpcUrls.lasna)
+const localBaseSepolia = localChain(baseSepolia, localRpcUrls.base)
+const localUnichainSepolia = localChain(unichainSepolia, localRpcUrls.unichain)
+const localEthereumSepolia = localChain(ethereumSepolia, localRpcUrls.sepolia)
+
+// Production keeps the exact original chain objects; only local E2E swaps them.
+const activeLasna = LOCAL_E2E ? localLasna : lasna
+const activeBaseSepolia = LOCAL_E2E ? localBaseSepolia : baseSepolia
+const activeUnichainSepolia = LOCAL_E2E ? localUnichainSepolia : unichainSepolia
+const activeEthereumSepolia = LOCAL_E2E ? localEthereumSepolia : ethereumSepolia
 
 /**
  * Injected stays first so browser extensions and desktop wallets keep the
@@ -71,54 +118,65 @@ export function hasInjectedWallet(): boolean {
 }
 
 export const wagmiConfig = createConfig({
-  chains: [lasna, baseSepolia, unichainSepolia, ethereumSepolia],
+  chains: [activeLasna, activeBaseSepolia, activeUnichainSepolia, activeEthereumSepolia],
   // Multicall3 is deployed on all three EVM settlement chains at the
   // canonical 0xcA11...CA11 address; Reactive Lasna has none. Chain-keyed
   // batch config is resolved per client, so catalog balance reads collapse
   // into one eth_call where possible while Lasna keeps plain eth_calls.
   batch: {
-    [lasna.id]: { multicall: false },
-    [baseSepolia.id]: { multicall: true },
-    [unichainSepolia.id]: { multicall: true },
-    [ethereumSepolia.id]: { multicall: true },
+    [activeLasna.id]: { multicall: false },
+    [activeBaseSepolia.id]: { multicall: true },
+    [activeUnichainSepolia.id]: { multicall: true },
+    [activeEthereumSepolia.id]: { multicall: true },
   },
   connectors: buildConnectors(),
   multiInjectedProviderDiscovery: true,
   transports: {
+    // Local E2E: one Anvil URL, one http transport, zero fallbacks. A dead
+    // fork fails locally and can never hand a signature to a public testnet.
+    // Production keeps the original prioritized public-RPC fallbacks below.
     // publicnode is first: sepolia.base.org intermittently enforces a 200-block
     // eth_getLogs cap and -32005 rate limits. drpc is kept as a last resort.
-    [baseSepolia.id]: fallback(
-      urls(import.meta.env.VITE_BASE_RPC, [
-        'https://base-sepolia-rpc.publicnode.com',
-        'https://sepolia.base.org',
-        'https://sepolia.drpc.org',
-      ]).map((url) => http(url, { timeout: RPC_TIMEOUT, retryCount: 0 })),
-      { rank: false, retryCount: 0, shouldThrow: failoverFast },
-    ),
-    [unichainSepolia.id]: fallback(
-      urls(import.meta.env.VITE_UNICHAIN_RPC, [
-        'https://sepolia.unichain.org',
-        'https://unichain-sepolia-rpc.publicnode.com',
-        'https://unichain-sepolia.drpc.org',
-      ]).map((url) => http(url, { timeout: RPC_TIMEOUT, retryCount: 0 })),
-      { rank: false, retryCount: 0, shouldThrow: failoverFast },
-    ),
+    [activeBaseSepolia.id]: LOCAL_E2E
+      ? http(localRpcUrls.base, { timeout: RPC_TIMEOUT, retryCount: 0 })
+      : fallback(
+          urls(import.meta.env.VITE_BASE_RPC, [
+            'https://base-sepolia-rpc.publicnode.com',
+            'https://sepolia.base.org',
+            'https://sepolia.drpc.org',
+          ]).map((url) => http(url, { timeout: RPC_TIMEOUT, retryCount: 0 })),
+          { rank: false, retryCount: 0, shouldThrow: failoverFast },
+        ),
+    [activeUnichainSepolia.id]: LOCAL_E2E
+      ? http(localRpcUrls.unichain, { timeout: RPC_TIMEOUT, retryCount: 0 })
+      : fallback(
+          urls(import.meta.env.VITE_UNICHAIN_RPC, [
+            'https://sepolia.unichain.org',
+            'https://unichain-sepolia-rpc.publicnode.com',
+            'https://unichain-sepolia.drpc.org',
+          ]).map((url) => http(url, { timeout: RPC_TIMEOUT, retryCount: 0 })),
+          { rank: false, retryCount: 0, shouldThrow: failoverFast },
+        ),
     // Lasna has only one working public endpoint. lasna.drpc.org does not
     // respond from this environment, so adding it would only add dead time.
-    [ethereumSepolia.id]: fallback(
-      urls(import.meta.env.VITE_SEPOLIA_RPC, [
-        'https://ethereum-sepolia-rpc.publicnode.com',
-        'https://rpc.sepolia.org',
-        'https://sepolia.drpc.org',
-      ]).map((url) => http(url, { timeout: RPC_TIMEOUT, retryCount: 0 })),
-      { rank: false, retryCount: 0, shouldThrow: failoverFast },
-    ),
-    [lasna.id]: fallback(
-      urls(import.meta.env.VITE_LASNA_RPC, ['https://lasna-rpc.rnk.dev/']).map((url) =>
-        http(url, { timeout: RPC_TIMEOUT, retryCount: 0 }),
-      ),
-      { rank: false, retryCount: 0, shouldThrow: failoverFast },
-    ),
+    [activeEthereumSepolia.id]: LOCAL_E2E
+      ? http(localRpcUrls.sepolia, { timeout: RPC_TIMEOUT, retryCount: 0 })
+      : fallback(
+          urls(import.meta.env.VITE_SEPOLIA_RPC, [
+            'https://ethereum-sepolia-rpc.publicnode.com',
+            'https://rpc.sepolia.org',
+            'https://sepolia.drpc.org',
+          ]).map((url) => http(url, { timeout: RPC_TIMEOUT, retryCount: 0 })),
+          { rank: false, retryCount: 0, shouldThrow: failoverFast },
+        ),
+    [activeLasna.id]: LOCAL_E2E
+      ? http(localRpcUrls.lasna, { timeout: RPC_TIMEOUT, retryCount: 0 })
+      : fallback(
+          urls(import.meta.env.VITE_LASNA_RPC, ['https://lasna-rpc.rnk.dev/']).map((url) =>
+            http(url, { timeout: RPC_TIMEOUT, retryCount: 0 }),
+          ),
+          { rank: false, retryCount: 0, shouldThrow: failoverFast },
+        ),
   },
 })
 

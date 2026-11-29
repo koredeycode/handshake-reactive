@@ -1,7 +1,7 @@
 import type { Hex } from 'viem'
 import { CHAIN_LABELS, addressUrl, type ChainKey } from '../lib/chains'
 import { isZeroAddress, sameAddress, truncate } from '../lib/format'
-import { buildHops, buildProofMarkdown, orderChainKeys } from '../lib/proofs'
+import { assetLockNotApplicable, buildHops, buildProofMarkdown, orderChainKeys } from '../lib/proofs'
 import type { ProofChainKeys } from '../lib/logs'
 import {
   assetRefundSeller,
@@ -26,10 +26,12 @@ function FlowRow({
   chain,
   label,
   event,
+  pendingLabel,
 }: {
   chain: ChainKey
   label: string
   event?: { txHash: string }
+  pendingLabel?: string
 }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-2 rounded-xl border border-line bg-paper-0 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
@@ -45,7 +47,7 @@ function FlowRow({
           className="max-w-[9rem] truncate"
         />
       ) : (
-        <span className="shrink-0 font-sans text-[12px] text-ink-400">Pending</span>
+        <span className="shrink-0 font-sans text-[12px] text-ink-400">{pendingLabel ?? 'Pending'}</span>
       )}
     </div>
   )
@@ -65,6 +67,8 @@ function ConvergenceDiagram({
   // race-loser refund in the timeline.
   const refundMode = !!order?.refundRequested
   const open = !!order && isZeroAddress(order.seller)
+  const noAsset = assetLockNotApplicable(order, proof)
+  const notApplicable = noAsset ? 'Not applicable' : undefined
   const paymentLabel = CHAIN_LABELS[chainKeys.payment]
   const assetLabel = CHAIN_LABELS[chainKeys.asset]
   return (
@@ -72,7 +76,7 @@ function ConvergenceDiagram({
       <div className="min-w-0 space-y-2">
         <p className="px-1 text-[12px] font-medium text-ink-500">Locked on origin chains</p>
         <FlowRow chain={chainKeys.payment} label={`Payment · ${paymentLabel}`} event={proof?.paymentLocked} />
-        <FlowRow chain={chainKeys.asset} label={`Asset · ${assetLabel}`} event={proof?.assetLocked} />
+        <FlowRow chain={chainKeys.asset} label={`Asset · ${assetLabel}`} event={proof?.assetLocked} pendingLabel={notApplicable} />
       </div>
 
       <div className="flex min-w-0 items-center justify-center gap-3 md:flex-col md:gap-2">
@@ -108,9 +112,12 @@ function ConvergenceDiagram({
         <FlowRow
           chain={chainKeys.asset}
           label={
-            refundMode ? `Asset back to seller · ${assetLabel}` : `Asset to buyer · ${assetLabel}`
+            refundMode
+              ? noAsset ? `No asset refund · ${assetLabel}` : `Asset back to seller · ${assetLabel}`
+              : `Asset to buyer · ${assetLabel}`
           }
           event={refundMode ? proof?.assetRefunded : proof?.assetReleased}
+          pendingLabel={notApplicable}
         />
       </div>
     </div>
@@ -133,6 +140,7 @@ export default function HopTimeline({
   publicView?: boolean
 }) {
   const chainKeys: ProofChainKeys = orderChainKeys(order)
+  const noAsset = assetLockNotApplicable(order, proof)
   const hops = buildHops(order, proof, chainKeys)
   const done = hops.filter((hop) => hop.event).length
   // A persisted reason alone is not proof of a refund, and an asset refund only
@@ -181,7 +189,9 @@ export default function HopTimeline({
       <ConvergenceDiagram proof={proof} order={order} chainKeys={chainKeys} />
 
       <p className="mb-4 text-[11px] leading-relaxed text-ink-400">
-        Both callbacks are requested in one Lasna transaction. The two origin chains can show their release rows a second or two apart — wait for both before treating the trade as final.
+        {noAsset
+          ? 'This order expired before any seller locked the asset. Only the payment leg exists, and it was refunded on the payment chain — no asset transaction will ever appear here.'
+          : 'Both callbacks are requested in one Lasna transaction. The two origin chains can show their release rows a second or two apart — wait for both before treating the trade as final.'}
       </p>
 
       {reasonKey === 'race_loser' && viewerIsLoser && !publicView && (
@@ -262,6 +272,8 @@ export default function HopTimeline({
                 >
                   {decision ? (
                     <ConvergenceMark className="h-4 w-4" />
+                  ) : hop.notApplicable && !event ? (
+                    <span className="text-[13px] text-ink-400">—</span>
                   ) : (
                     <span className={`h-1.5 w-1.5 rounded-full ${event ? 'bg-accent' : 'bg-ink-400'}`} />
                   )}
@@ -274,6 +286,9 @@ export default function HopTimeline({
                     {hop.title}
                   </span>
                   <ChainPill chain={hop.chain} />
+                  {!event && hop.note && (
+                    <span className="w-full text-[11px] leading-relaxed text-ink-400">{hop.note}</span>
+                  )}
                 </div>
                 <div className="min-w-0 font-mono text-[11px]">
                   {event ? (
@@ -283,6 +298,8 @@ export default function HopTimeline({
                       label={truncate(event.txHash, 6, 4)}
                       className="max-w-[9rem] truncate"
                     />
+                  ) : hop.notApplicable ? (
+                    <span title={hop.note} className="font-sans text-[12px] text-ink-400">Not applicable</span>
                   ) : (
                     <span className="font-sans text-[12px] text-ink-400">
                       {decision && bothLegsSeen ? 'Decision in flight — waiting for callback' : pendingText(hop.key)}

@@ -198,6 +198,18 @@ function optAddress(value: string | undefined): Address | undefined {
   return value ? (value as Address) : undefined;
 }
 
+// Base used to hardcode the live escrows here while Unichain/Sepolia honored
+// their env overrides. In local E2E mode that made the Base indexer subscribe
+// to the live testnet addresses and silently index ZERO local Base events,
+// leaving order timelines/legs incomplete. Resolve Base the same way as the
+// other chains; production (no overrides) still uses DEPLOYMENTS unchanged.
+const BASE_PAYMENT_ESCROW = (process.env.BASE_PAYMENT_ESCROW_ADDRESS
+  ?? process.env.PAYMENT_ESCROW_ADDRESS
+  ?? DEPLOYMENTS.venues[84532].paymentEscrow) as Address;
+const BASE_ASSET_ESCROW = (process.env.BASE_ASSET_ESCROW_ADDRESS
+  ?? process.env.ASSET_ESCROW_ADDRESS
+  ?? DEPLOYMENTS.venues[84532].assetEscrow) as Address;
+
 export const CHAIN_CONFIGS: ChainConfig[] = [
   {
     chainId: 5318007,
@@ -223,9 +235,9 @@ export const CHAIN_CONFIGS: ChainConfig[] = [
     explorer: 'https://sepolia.basescan.org',
     logChunkSize: 200,
     callbackProxy: DEPLOYMENTS.callbackProxies[84532],
-    paymentEscrow: DEPLOYMENTS.venues[84532].paymentEscrow,
-    assetEscrow: DEPLOYMENTS.venues[84532].assetEscrow,
-    addresses: [DEPLOYMENTS.venues[84532].paymentEscrow, DEPLOYMENTS.venues[84532].assetEscrow],
+    paymentEscrow: BASE_PAYMENT_ESCROW,
+    assetEscrow: BASE_ASSET_ESCROW,
+    addresses: [BASE_PAYMENT_ESCROW, BASE_ASSET_ESCROW],
     topic0s: [
       TOPICS.paymentLocked,
       TOPICS.assetLocked,
@@ -236,8 +248,8 @@ export const CHAIN_CONFIGS: ChainConfig[] = [
     ],
     escrows: new Map(
       [
-        [DEPLOYMENTS.venues[84532].paymentEscrow.toLowerCase() as Address, 'payment'],
-        [DEPLOYMENTS.venues[84532].assetEscrow.toLowerCase() as Address, 'asset'],
+        [BASE_PAYMENT_ESCROW.toLowerCase() as Address, 'payment'],
+        [BASE_ASSET_ESCROW.toLowerCase() as Address, 'asset'],
       ] as Array<[Address, ChainRole]>,
     ),
   },
