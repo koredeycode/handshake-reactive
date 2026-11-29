@@ -193,3 +193,8 @@ Individual steps: `start-chains.sh`, `deploy-local.sh`, `start-postgres.sh`, `st
 
 No contract source was changed. No live transaction was sent.
 - Local faucet decimals are now verified on-chain in `VITE_LOCAL_E2E=1` mode: `ui/src/pages/FaucetPage.tsx` reads `decimals()` from the selected token via the existing local public client, prefers that value for `parseUnits` (registry decimals only on read failure), warns in the console on a mismatch, and shows "decimals read from chain (N)" by the amount label; production mode is unchanged.
+
+---
+
+### F11 — Notification items were not actionable (fixed)
+During the local e2e run both buyer and seller browsers received SSE `notification` events, but the toasts had no action and the bell popover rendered plain `<li>` text. Neither party could jump from a notification to the relevant `/orders/<orderId>` detail page. Fixed in `ui/src/lib/toasts.tsx`, `ui/src/lib/RealtimeProvider.tsx` and `ui/src/components/Shell.tsx`: dropdown rows are keyboard-focusable `<Link>`s (aria-labelled with the order id) that acknowledge the item and close the popover, and toasts carry a "View order" action that navigates inside the SPA. Navigation is suppressed when the payload lacks a valid bytes32 order id. A subtle Web Audio cue now fires only for genuinely new frames (not initial load, not Last-Event-ID/replay, not already-acknowledged items), gated on user interaction and a persistent "Notification sound: on/off" toggle in the popover (`localStorage` key `handshake:notificationSound`, default on). No API, contract, simulation or deployment change.

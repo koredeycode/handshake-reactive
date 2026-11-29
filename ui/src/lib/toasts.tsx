@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { CHAIN_LABELS, EXPLORER_NAMES, txUrl, type ChainKey } from './chains'
+import { normalizeOrderId } from './format'
 
 type Hex = `0x${string}`
 
@@ -140,12 +141,52 @@ export function txToast(
 /** Dedupe by notification id; the backend already applies its own whitelist. */
 const seenNotifications = new Set<string>()
 
-export function notificationToast(args: { id: string; title: string; body: string; orderId: string }): void {
+/**
+ * Sonner renders `action` as a button, so the click handler cannot use hooks.
+ * Prefer the router's navigate function (which knows the app basename) and fall
+ * back to a plain navigation only when no router bridge was supplied.
+ */
+function navigateFromToast(to: string, onNavigate?: (to: string) => void): void {
+  if (onNavigate) {
+    onNavigate(to)
+    return
+  }
+  if (typeof window === 'undefined') return
+  try {
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+    window.location.assign(`${base}${to}`)
+  } catch {
+    // Navigation is best-effort; a toast must never break the page.
+  }
+}
+
+export function notificationToast(args: {
+  id: string
+  title: string
+  body: string
+  orderId: string
+  /** Supplied by RealtimeProvider so the toast navigates inside the SPA. */
+  onNavigate?: (to: string) => void
+  /** Marks the notification read when the toast action is used. */
+  onView?: (id: string) => void
+}): void {
   if (seenNotifications.has(args.id)) return
   seenNotifications.add(args.id)
+  // Only offer a link when the payload carries a usable bytes32 order id.
+  const orderId = normalizeOrderId(args.orderId)
+  const action = orderId
+    ? {
+        label: 'View order',
+        onClick: () => {
+          args.onView?.(args.id)
+          navigateFromToast(`/orders/${orderId}`, args.onNavigate)
+        },
+      }
+    : undefined
   toast(args.title, {
     id: `note:${args.id}`,
     description: args.body,
     duration: 8_000,
+    ...(action ? { action } : {}),
   })
 }
