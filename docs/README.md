@@ -1,7 +1,10 @@
 # Handshake docs
 
-Index of the operator and proof notes kept alongside the contracts. The repo-root
-[`README.md`](../README.md) is the project entry point.
+Judge-facing index of the operator and proof notes kept alongside the contracts. The repo-root
+[`README.md`](../README.md) is the project entry point. Internal investigation logs (local
+end-to-end findings, audit remediation) are in [`docs/internal/`](./internal/README.md); they
+document how the 48-order, four-chain local matrix was run and how projection gaps found in it
+were closed.
 
 | Doc | What it covers |
 |---|---|
