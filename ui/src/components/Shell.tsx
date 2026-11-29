@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { useAccount, useConnect, useDisconnect, type Connector } from 'wagmi'
+import { useAccount, useChainId, useConnect, useDisconnect, type Connector } from 'wagmi'
 import { ArrowUpRight, Bell, ChevronDown, ClipboardList, Droplets, House, LogOut, Plus, Search, Volume2, VolumeX, Wallet, X } from 'lucide-react'
 import { useBalanceGroups, useWalletBalances } from '../lib/balances'
 import { CHAIN_LABELS, chainKeyFromId } from '../lib/chains'
@@ -441,6 +441,139 @@ function RealtimeControls() {
 }
 
 /**
+ * Local-only wallet setup. The local wagmi chains already point at the Anvil
+ * forks, but a wallet that cached one of these chain ids with a public testnet
+ * RPC treats wallet_switchEthereumChain as a no-op and keeps showing 0 balance
+ * even though the UI reads local balances. wallet_addEthereumChain is the only
+ * prompt we can trigger to make the wallet re-read the local RPC. We never
+ * auto-switch: the user decides when to apply the network.
+ *
+ * Mirrors `localRpcUrls` in ui/src/wagmi.ts and the chain metadata in lib/chains.ts.
+ */
+type AddEthereumChainParams = {
+  chainId: string
+  chainName: string
+  rpcUrls: string[]
+  nativeCurrency: { name: string; symbol: string; decimals: number }
+  blockExplorerUrls: string[]
+}
+
+const LOCAL_NETWORKS: Record<number, AddEthereumChainParams> = {
+  5318007: {
+    chainId: '0x512577',
+    chainName: 'Reactive Lasna',
+    rpcUrls: [import.meta.env.VITE_LASNA_RPC || 'http://127.0.0.1:8545'],
+    nativeCurrency: { name: 'Reactive', symbol: 'lREACT', decimals: 18 },
+    blockExplorerUrls: ['https://lasna.reactscan.net/'],
+  },
+  84532: {
+    chainId: '0x14a34',
+    chainName: 'Base Sepolia',
+    rpcUrls: [import.meta.env.VITE_BASE_RPC || 'http://127.0.0.1:8546'],
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    blockExplorerUrls: ['https://sepolia.basescan.org/'],
+  },
+  1301: {
+    chainId: '0x515',
+    chainName: 'Unichain Sepolia',
+    rpcUrls: [import.meta.env.VITE_UNICHAIN_RPC || 'http://127.0.0.1:8547'],
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    blockExplorerUrls: ['https://sepolia.uniscan.xyz/'],
+  },
+  11155111: {
+    chainId: '0xaa36a7',
+    chainName: 'Ethereum Sepolia',
+    rpcUrls: [import.meta.env.VITE_SEPOLIA_RPC || 'http://127.0.0.1:8548'],
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    blockExplorerUrls: ['https://sepolia.etherscan.io/'],
+  },
+}
+
+/** Only the one provider method we use — never assume a full EIP-1193 type. */
+type EthereumProvider = {
+  request?: (args: { method: string; params?: unknown[] }) => Promise<unknown>
+}
+
+function injectedProvider(): EthereumProvider | null {
+  if (typeof window === 'undefined') return null
+  return (window as Window & { ethereum?: EthereumProvider }).ethereum ?? null
+}
+
+function requestErrorText(error: unknown): string {
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string') return message
+  }
+  return String(error)
+}
+
+function LocalNetworkBanner() {
+  const chainId = useChainId()
+  const [dismissed, setDismissed] = useState(false)
+  const [result, setResult] = useState<{ chainId: number; text: string } | null>(null)
+  const params = LOCAL_NETWORKS[chainId]
+
+  if (import.meta.env.VITE_LOCAL_E2E !== '1' || dismissed || !params) return null
+  const rpcUrl = params.rpcUrls[0]
+  const shownResult = result?.chainId === chainId ? result.text : null
+
+  const addNetwork = async () => {
+    const provider = injectedProvider()
+    if (!provider?.request) {
+      setResult({ chainId, text: 'No browser wallet detected' })
+      return
+    }
+    try {
+      await provider.request({ method: 'wallet_addEthereumChain', params: [params] })
+      setResult({ chainId, text: 'Added' })
+    } catch (error) {
+      setResult({ chainId, text: requestErrorText(error) })
+    }
+  }
+
+  return (
+    <div
+      role="region"
+      aria-label="Local network setup"
+      className="border-b border-line bg-warn-soft px-4 py-2.5 sm:px-6 lg:px-10"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 rounded-xl border border-warn/25 bg-paper-0 px-3 py-2.5">
+        <div className="min-w-0 flex-1">
+          <p className="text-[12px] font-medium leading-relaxed text-ink-900">
+            Local Anvil session — your wallet must use the local RPC, not the cached public testnet RPC.
+          </p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-500">
+            Chain <span className="tnum font-mono text-ink-700">{chainId}</span> · RPC{' '}
+            <span className="break-all font-mono text-[10px] text-ink-700">{rpcUrl}</span>
+          </p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-400">
+            If the network is already listed, edit its RPC URL to the value above — many wallets will not overwrite an existing network.
+          </p>
+          {shownResult && (
+            <p role="status" className="mt-0.5 break-words text-[11px] text-ink-700">
+              {shownResult}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button variant="secondary" size="sm" onClick={addNetwork}>
+            Add/update local network
+          </Button>
+          <button
+            type="button"
+            aria-label="Dismiss local network setup"
+            onClick={() => setDismissed(true)}
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-400 transition-colors hover:bg-paper-100 hover:text-ink-700"
+          >
+            <X {...icon} />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
  * Read-only, app-wide signals from frames the stream actually sends:
  * SSE health (staleness) and `keeper.status` debt (delayed chains). No keeper
  * is invented here — if no debt frame arrives, no banner is shown.
@@ -574,6 +707,8 @@ export default function Shell({ children }: { children: ReactNode }) {
             )}
           </div>
         </header>
+
+        {import.meta.env.VITE_LOCAL_E2E === '1' && <LocalNetworkBanner />}
 
         <LiveBanners />
 

@@ -34,6 +34,8 @@ interface ImportMetaEnv {
   readonly VITE_EXPIRE_ENABLED?: string
   /** Optional WalletConnect Cloud project id; enables the WalletConnect connector. */
   readonly VITE_WALLETCONNECT_PROJECT_ID?: string
+  /** Set to '1' only by the local Anvil E2E harness; shows the local-network setup banner. */
+  readonly VITE_LOCAL_E2E?: string
 }
 
 interface ImportMeta {
