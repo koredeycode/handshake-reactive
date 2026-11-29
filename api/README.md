@@ -79,7 +79,7 @@ curated-token catalogues (idempotent) and prunes expired rows (outbox 7 d, event
   fixed legacy-system-contract constant; `Cron10` is `keccak256("Cron10(uint256)")`.
   **TEMPORARY DUAL READ:** both topics are subscribed and either tick updates
   Lasna liveness (status + metrics only — never stored, bus-published or
-  folded). The live RC still emits `Cron10`; the new RC ignores it and emits
+  folded). The live tagged RC still emits `Cron10`; the prepared new RC ignores it and emits
   `Cron100` after cutover. Dual read exists only so the auto-deployed API keeps
   liveness across that transition and can be removed afterwards.
 - Idempotent upsert on `(chain_id, tx_hash, log_index)`. On reconnect/startup,
