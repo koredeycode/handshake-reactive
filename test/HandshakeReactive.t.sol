@@ -1716,7 +1716,7 @@ contract HandshakeReactiveTest is Test {
 
     // --------------------------------------------------------- hard safety invariant
 
-    function testSettleRequestedTerminalInvariant() public {
+    function test_SettlementRequestedNeverBecomesRefund_EvenAfterDeadlineAndDroppedCallback() public {
         _useOrder(id);
         _paymentLock();
         _assetLock(); // settlement requested with nonce 1; both callbacks issued
