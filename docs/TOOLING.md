@@ -3,7 +3,7 @@
 The current system is **one reactive contract on Reactive Lasna** with a venue
 registry: `setVenue(chainId, paymentEscrow, assetEscrow)` is called once per
 registered chain (84532, 1301, 11155111), producing **19 subscriptions = 6 topics
-× 3 chains + Cron10**. Six token-agnostic escrows serve 24 directed routes, and
+× 3 chains + 1 cron heartbeat: `Cron10` on the live tag, `Cron100` in the prepared code**. Six token-agnostic escrows serve 24 directed routes, and
 `termsHash` is bound per order and venue. See [`DEPLOYMENT.md`](./DEPLOYMENT.md)
 for the authoritative live addresses and proof. Tooling never hardcodes keys:
 **no private keys or keystore passwords belong in this repo**.
@@ -89,7 +89,7 @@ npm run preflight
 Checks all three registered chains: `debt == 0`, `reserves > 0` (when exposed),
 wallet balances above thresholds, and at least `MIN_ACTIVE_SUBSCRIPTIONS`
 (default **19**: six escrow topics on each of 84532 / 1301 / 11155111 plus
-Cron10) active subscriptions on Lasna. Subscription state is derived from
+one cron heartbeat: `Cron10` live, `Cron100` in prepared code) active subscriptions on Lasna. Subscription state is derived from
 `Subscribe` / `Unsubscribe` logs from the system contract; set
 `SUBSCRIPTION_FROM_BLOCK` if the RC was deployed before the default lookback
 window. Any failure prints the exact `cast send … --account $FOUNDRY_ACCOUNT …`

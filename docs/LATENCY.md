@@ -34,7 +34,7 @@ on Base Sepolia, Unichain Sepolia and Ethereum Sepolia.
 
 ## Refund path
 
-Refunds are driven by `Cron10` plus the permissionless `retry()`. In the Tier-1
+Refunds are driven by the cron heartbeat (`Cron10` on the live tagged deployment, `Cron100`-ready code on `main`) plus the permissionless `retry()`. In the Tier-1
 timeout loops the deadline was 30 s; the refund callback landed on the payment
 chain within the next cron interval after expiry. Cron billing is paid from the
 RC's lREACT reserve, so the refund path is not instantaneous and requires funding

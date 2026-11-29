@@ -68,7 +68,7 @@ The browser reads public RPCs directly; shared public endpoints enforce per-IP l
 
 ## Data policy
 
-Every displayed hash, amount, timestamp and status comes from `getOrder`, `orderIds`, `getLeg`, `debt`/`reserves`, ERC-20 reads, or decoded on-chain logs (`PaymentLocked`, `AssetLocked`, terminal events, `CallbackRequest`, `Cron10`). There is no seeded or sample order data. Primary screens show pending steps as "Awaiting this leg" / "Settlement in progress"; literal "Not observed yet" debug states live on `/dev`.
+Every displayed hash, amount, timestamp and status comes from `getOrder`, `orderIds`, `getLeg`, `debt`/`reserves`, ERC-20 reads, or decoded on-chain logs (`PaymentLocked`, `AssetLocked`, terminal events, `CallbackRequest`, and the cron heartbeat — `Cron10` live, `Cron100` in the prepared code). There is no seeded or sample order data. Primary screens show pending steps as "Awaiting this leg" / "Settlement in progress"; literal "Not observed yet" debug states live on `/dev`.
 
 The terms-hash preflight uses `keccak256(abi.encode(buyer, seller, paymentToken, paymentAmount, assetToken, assetAmount, deadline))` from Reactive Lasna's `getOrder(id)`. Confirm the canonical encoding matches the deployed contracts before a demo.
 

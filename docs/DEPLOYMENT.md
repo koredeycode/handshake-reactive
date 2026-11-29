@@ -31,7 +31,7 @@ Ethereum Sepolia `0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4`.
 On-chain checks:
 
 ```
-RC.subscriptionCount() = 19                    # 3 chains x 6 topics + Cron10
+RC.subscriptionCount() = 19                    # 3 chains x 6 topics + 1 cron heartbeat (Cron10 on the live tag; main is Cron100-ready)
 RC.venue(84532) = (payment escrow, asset escrow, true)
 RC.venue(1301)  = (payment escrow, asset escrow, true)
 RC.venue(11155111) = (payment escrow, asset escrow, true)

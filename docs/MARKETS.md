@@ -14,7 +14,8 @@ transaction hashes and proof; this document explains how markets are represented
 - Registered chains: `84532` (Base Sepolia), `1301` (Unichain Sepolia),
   `11155111` (Ethereum Sepolia). All three are active.
 - **19 subscriptions** = the six escrow topics below on **each** of the three
-  chains (18) + one `Cron10` heartbeat on Lasna. `subscriptionCount()` and
+  chains (18) + one cron heartbeat on Lasna (`Cron10` on the live tag; `main` is
+  `Cron100`-ready). `subscriptionCount()` and
   preflight's `MIN_ACTIVE_SUBSCRIPTIONS` use 19.
 - **6 token-agnostic escrows** (a payment and an asset escrow per chain) support
   **24 directed routes**. A route is selected by direction and token pair in the
@@ -32,7 +33,7 @@ transaction hashes and proof; this document explains how markets are represented
 ### The 18 event subscriptions + cron
 
 Each of these six escrow events is subscribed **per registered chain** (slots
-1–18). `Cron10(uint256)` is the nineteenth subscription, from the legacy system contract
+1–18). `Cron10(uint256)` is the nineteenth subscription on the live tag (`Cron100` on the prepared contract), from the legacy system contract
 `0x0000000000000000000000000000000000fffFfF` on Lasna and drives the bounded
 refund sweep (8 orders/tick, 30 s cooldown).
 

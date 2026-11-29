@@ -50,7 +50,7 @@ transactions and settlement proof for the contracts live in
   the typed in-process bus (`api/src/lib/bus.ts`) publishes only after commit.
   Reorged logs are marked removed and affected orders are rebuilt from surviving
   events, after which clients receive a `resync` frame. **TEMPORARY DUAL READ:**
-  both `Cron10` (what the live RC still emits) and `Cron100` (future RC) ticks
+  both `Cron10` (what the live tagged RC still emits) and `Cron100` (prepared RC) ticks
   are liveness-only: either updates indexer status and metrics but is never
   stored as an event row, published to the bus or folded into an order. Both
   topic0s are in the Lasna subscription/getLogs filter and both decode to the
