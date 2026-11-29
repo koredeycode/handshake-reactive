@@ -1,5 +1,7 @@
 # Sourcify verification — full Option B deployment (2026-11-27)
 
+The verified source is tag [`live-2026-11-27`](https://github.com/koredeycode/handshake-reactive/tree/live-2026-11-27) (`1bb050e`), **not** `main`; `main` has post-deployment hardening that is not live (see [DEPLOYMENT.md](DEPLOYMENT.md)).
+
 All 11 newly deployed contracts were submitted to Sourcify and verified with an
 **exact match (creation and runtime)**. The two reused chain-local test tokens
 from the earlier deployment are already verified at their existing addresses.

@@ -1,5 +1,7 @@
 # Handshake — live full Option B deployment (2026-11-27, redeployed with venue-safety fix)
 
+> **Source of the live contracts:** tag [`live-2026-11-27`](https://github.com/koredeycode/handshake-reactive/tree/live-2026-11-27), commit `1bb050e3afa5c193514f7bea1ec5ee6b7eb13cb2` (the deployment record with the `VenueInUse` guard and real `VenueUnregistered` event args). The addresses and transaction hashes below all come from that commit's `deployments.json` / verification record. `main` contains post-deployment hardening — Cron100-ready contract changes, audit remediations (venue-safety, race-loser refunds, `rescue`/`expire`), API/indexer and UI fixes, and the local end-to-end harness — **none of it is deployed yet**. See the [tag…main diff](https://github.com/koredeycode/handshake-reactive/compare/live-2026-11-27...main). No contract was redeployed as part of the buildathon presentation work.
+
 One reactive contract on Reactive Lasna serves **all 24 directed routes** across
 Base Sepolia, Unichain Sepolia and Ethereum Sepolia. This is a fresh deployment
 of the reviewed bytecode (the `VenueInUse` guard + real `VenueUnregistered` event
