@@ -232,12 +232,13 @@ export function streamUrl(wallet?: string | null, base?: string | null): string 
 // --- Typed read helpers ---------------------------------------------------
 
 export function fetchOrders(
-  filters: { status?: string; chain?: number; cursor?: string; limit?: number } = {},
+  filters: { status?: string; chain?: number; wallet?: string; cursor?: string; limit?: number } = {},
   base?: string | null,
 ): Promise<ApiOrdersResponse> {
   const params = new URLSearchParams()
   if (filters.status) params.set('status', filters.status)
   if (filters.chain) params.set('chain', String(filters.chain))
+  if (filters.wallet) params.set('wallet', filters.wallet)
   if (filters.cursor) params.set('cursor', filters.cursor)
   if (filters.limit) params.set('limit', String(filters.limit))
   const suffix = params.size ? `?${params.toString()}` : ''

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import type { Hex } from 'viem'
 import {
   fetchHealth,
@@ -151,6 +151,55 @@ export function useOrders(filters: { status?: string; chain?: number } = {}): Or
     error: query.error,
     isFetching: query.isFetching,
     refetch: query.refetch,
+  }
+}
+
+export interface PagedOrdersResult extends OrdersResult<OrderRow> {
+  hasNextPage: boolean
+  isFetchingNextPage: boolean
+  fetchNextPage: () => Promise<unknown>
+}
+
+/**
+ * Wallet-scoped, keyset-paginated order list for "My orders". The API filters
+ * by buyer/seller/winner server-side, so every page contains only orders that
+ * belong to the wallet and `Load more` can walk the whole history instead of
+ * filtering a single 50-row board page down to a handful.
+ */
+export function useMyOrders(address?: string | null, pageSize = 20): PagedOrdersResult {
+  const base = useApiBaseUrl()
+  const venues = useVenues()
+  const rt = useRealtime()
+  const wallet = address?.toLowerCase() ?? null
+  const query = useInfiniteQuery({
+    queryKey: queryKeys.orders({ wallet: wallet ?? undefined, pageSize }),
+    queryFn: ({ pageParam }) => fetchOrders({
+      wallet: wallet ?? undefined,
+      cursor: pageParam || undefined,
+      limit: pageSize,
+    }, base),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    enabled: !!wallet,
+    staleTime: 30_000,
+    refetchInterval: rt.status === 'open' ? false : 60_000,
+    select: (data) => data.pages.flatMap((page, pageIndex) =>
+      page.items.map((row, index) => ({
+        id: row.orderId as Hex,
+        order: mapApiOrder(row, venues.data),
+        createdIndex: pageIndex * pageSize + index,
+      }))),
+  })
+  return {
+    data: query.data,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error as Error | null,
+    isFetching: query.isFetching,
+    refetch: query.refetch,
+    hasNextPage: query.hasNextPage,
+    isFetchingNextPage: query.isFetchingNextPage,
+    fetchNextPage: query.fetchNextPage,
   }
 }
 

@@ -16,15 +16,13 @@ import {
 } from '../components/ui'
 import { countdown, formatAmount, formatDeadline, formatTimestamp, isZeroAddress, truncate } from '../lib/format'
 import { buildHops, orderChainKeys, useProof } from '../lib/proofs'
-import { useAllOrders, type AggregatedOrderRow } from '../lib/queries'
+import { useMyOrders, type OrderRow } from '../lib/apiQueries'
 import { useOrderStatus } from '../lib/status'
 import { useOrderTokenDisplay } from '../lib/tokenDisplay'
 import { useNow } from '../lib/useNow'
 
-const MAX_ROWS = 8
-
 interface WalletOrderProps {
-  row: AggregatedOrderRow
+  row: OrderRow
   wallet: Address
   now: number
 }
@@ -128,17 +126,15 @@ export default function MyOrdersPage() {
   const navigate = useNavigate()
   const { address, isConnected } = useAccount()
   const { connectors, connect, isPending } = useConnect()
-  const { data: orders, isLoading, isError, refetch, isFetching } = useAllOrders()
+  const {
+    data: orders, isLoading, isError, refetch, isFetching,
+    hasNextPage, isFetchingNextPage, fetchNextPage,
+  } = useMyOrders(address)
   const now = useNow()
 
-  const mine = address
-    ? (orders ?? []).filter(
-        ({ order }) =>
-          order.buyer.toLowerCase() === address.toLowerCase() ||
-          order.seller.toLowerCase() === address.toLowerCase() ||
-          (!isZeroAddress(order.winner) && order.winner.toLowerCase() === address.toLowerCase()),
-      )
-    : []
+  // The API filters by buyer/seller/winner server-side, so every loaded page is
+  // already scoped to this wallet; no client-side 8-row cap.
+  const mine = orders ?? []
 
   const body = !isConnected || !address ? (
     <div className="p-6">
@@ -163,9 +159,24 @@ export default function MyOrdersPage() {
       <EmptyState title="No orders from this wallet" message="Trades you create or fulfill will appear here." action={<Button icon={<Plus {...icon} />} onClick={() => navigate('/new')}>New trade</Button>} />
     </div>
   ) : (
-    <ul className="divide-y divide-line">
-      {mine.slice(0, MAX_ROWS).map((row) => <WalletOrderRow key={row.id} row={row} wallet={address} now={now} />)}
-    </ul>
+    <>
+      <ul className="divide-y divide-line">
+        {mine.map((row) => <WalletOrderRow key={row.id} row={row} wallet={address} now={now} />)}
+      </ul>
+      {hasNextPage && (
+        <div className="flex items-center justify-center border-t border-line px-6 py-4">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={isFetchingNextPage}
+            icon={isFetchingNextPage ? <Spinner /> : undefined}
+            onClick={() => void fetchNextPage()}
+          >
+            {isFetchingNextPage ? 'Loading more' : 'Load more orders'}
+          </Button>
+        </div>
+      )}
+    </>
   )
 
   return (
@@ -176,18 +187,19 @@ export default function MyOrdersPage() {
       </div>
       <Panel
         title="Your order history"
-        subtitle="Newest first · only your trades"
+        subtitle="Your full history · load more as you go"
         action={isConnected && address ? (
           <div className="flex items-center gap-2">
             {isFetching && <Spinner />}
-            <span className="tnum font-mono text-[11px] text-ink-400">{mine.length} orders</span>
+            <span className="tnum font-mono text-[11px] text-ink-400">
+              {mine.length} orders{hasNextPage ? '+ more' : ''}
+            </span>
             <Button size="sm" icon={<RefreshCw {...icon} />} onClick={() => void refetch()}>Refresh</Button>
           </div>
         ) : undefined}
       >
         {body}
       </Panel>
-      {mine.length > MAX_ROWS && <p className="text-[11px] text-ink-400">Showing your {MAX_ROWS} most recent orders.</p>}
     </div>
   )
 }
