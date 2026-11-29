@@ -143,6 +143,11 @@ The UI's bundled curated catalog contains the real testnet token addresses, whic
 
 The relay signs local transactions with standard Anvil development keys; these are public, well-known keys, not secret funds. See `scripts/local-e2e/relay.mjs` for the buyer/seller/loser key constants and the addresses in the run report.
 
+### F9 — Wallet token balances came from the real testnet catalog (fixed in local harness)
+`api/src/db/bootstrap.ts` seeds `tokens` at API startup from `CURATED_TOKENS`, which uses the real testnet addresses with `symbol`/`decimals` left null. `GET /wallet/<addr>/balances` therefore returned rows like `{symbol: null, decimals: null, balance: "0"}` for those addresses, so the wallet panel and faucet showed `...`. `scripts/local-e2e/start-api.sh` now runs a local-only transaction against the throwaway `handshake-e2e-pg` container (after migrations, before API start) that deletes existing rows and inserts exactly the six deterministic fork tokens — Base tUSD/tASSET, Unichain tASSET/tUSD, Sepolia tUSD/tASSET — with correct `symbol`, `decimals`, `verified = true` and `source = 'curated'`. It is idempotent (re-running yields the same six rows and resets `tokens_id_seq`). The API's startup bootstrap still re-adds the real-address rows via `onConflictDoNothing`; local UI mode ignores API catalog rows, so only the six local tokens are offered. The schema has no `name` column, so display names come from the UI's local registry; `symbol`/`decimals` are the API-side metadata. No hosted database was touched.
+
+---
+
 ## 6. Screenshots (real local data)
 
 All under `docs/screenshots/local-e2e/`:

@@ -79,6 +79,29 @@ npm run build --prefix api
 echo "==> Applying migrations to local postgres"
 npm run db:migrate --prefix api
 
+# --- local-only token seed (throwaway e2e DB, never a hosted database) ---
+# The API bootstraps CURATED_TOKENS with the REAL testnet addresses and no
+# symbol/decimals, which makes /wallet/<addr>/balances return "..." rows in
+# local mode. Replace them with the six deterministic tokens deployed on the
+# local forks. This runs after migrations and before the API starts; bootstrap
+# uses onConflictDoNothing, so it cannot overwrite these rows. Re-running this
+# script deletes and re-inserts the same six rows (and resets the id sequence).
+echo "==> Seeding local token catalog into handshake-e2e-pg"
+docker exec -i handshake-e2e-pg \
+  psql -U handshake -d handshake -v ON_ERROR_STOP=1 -f - <<'SQL'
+BEGIN;
+DELETE FROM tokens;
+ALTER SEQUENCE tokens_id_seq RESTART WITH 1;
+INSERT INTO tokens (chain_id, address, symbol, decimals, verified, source) VALUES
+  (84532,   '0x2bf6175361351Cca98453df5f81C6722b2cFc1f3', 'tUSD',   6,  true, 'curated'),
+  (84532,   '0x60caEfD0027ce7440188109a73C9852145D551E7', 'tASSET', 18, true, 'curated'),
+  (1301,    '0x7d85bC6F0D5F36f2D432005B85bEbcfb652Cef07', 'tASSET', 18, true, 'curated'),
+  (1301,    '0xD62E88d0c025f37a90469f93fe8a84c8C092fB1f', 'tUSD',   6,  true, 'curated'),
+  (11155111,'0xD9a2491813d9B70E8191f362A5E8dC53062c4B63', 'tUSD',   6,  true, 'curated'),
+  (11155111,'0x2dE7e853Ee90B726C042f6f1de1D3893D71621C6', 'tASSET', 18, true, 'curated');
+COMMIT;
+SQL
+
 # --- start in background ---
 echo "==> Starting API; log: ${LOG_FILE}"
 : > "${LOG_FILE}"
