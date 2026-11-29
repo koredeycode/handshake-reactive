@@ -1,121 +1,50 @@
-# Handshake contracts
+# Handshake
 
-Cross-chain RFQ / OTC settlement primitives for the Handshake demo:
+**Cross-chain OTC settlement: both legs release within 2s of the second lock, decided by one reactive tx on Lasna.**
 
-See [TOOLING.md](docs/TOOLING.md) for deployment, funding, preflight, latency observation and proof tooling. The full operator/proof index is in [`docs/`](docs/README.md); the deployed API/indexer runbook is in [PLATFORM.md](docs/PLATFORM.md).
+🔗 [Live app](https://handshake-reactive.vercel.app) · [Demo video](docs/DEMO-SCRIPT.md) (recording pending) · [Deployment, addresses & proofs](docs/DEPLOYMENT.md) · [Submission text / BUIDL link](docs/SUBMISSION.md)
 
-The live system is **one reactive contract** with a venue registry, **three registered chains** and **24 directed routes** — not one contract per market. Canonical addresses and proof are in [DEPLOYMENT.md](docs/DEPLOYMENT.md).
+[![ci](https://github.com/koredeycode/handshake-reactive/actions/workflows/ci.yml/badge.svg)](https://github.com/koredeycode/handshake-reactive/actions/workflows/ci.yml)
 
-| Contract | Chain | Role |
-|---|---|---|
-| `src/HandshakeReactive.sol` | Reactive Lasna (5318007) | Neutral arbiter; order state machine; registers a venue per chain; requests both callbacks in one `react()` |
-| `src/PaymentEscrow.sol`, `src/AssetEscrow.sol` | Base Sepolia (84532), Unichain Sepolia (1301), Ethereum Sepolia (11155111) | Token-agnostic escrows; one payment + one asset escrow per chain (six total) |
-| `src/tokens/TestUSD.sol`, `src/tokens/TestAsset.sol` | All three testnets | Public-mint demo ERC-20s |
+## The number
 
-Design notes:
+Measured on-chain from the **second** lock (the first leg's age is irrelevant to the arbiter). Block timestamps have 1-second resolution.
 
-- `setVenue(chainId, paymentEscrow, assetEscrow)` registers a venue **per chain**;
-  6 escrow event topics × 3 chains + one `Cron10` from the legacy system contract
-  `0x0000000000000000000000000000000000fffFfF` = **19 subscriptions**. `react()`
-  is guarded by `onlySystem` and filters both the cron source address and its
-  exact topic0. `VenueInUse()` blocks venue rotation while orders are open.
-- One `uint64` nonce per order is bumped for every callback batch. Escrows require
-  `nonce > leg.nonce`, accept callbacks only from the pinned proxy and injected reactive
-  sender, and treat `RELEASED` / `REFUNDED` as terminal (repeat callbacks are no-ops).
-- Closure is tracked per leg: a single terminal event cannot hide a dropped callback on the
-  other leg. `retry(bytes32)` and the bounded (8 orders/tick, 30s cooldown) cron sweep can
-  finish the open leg. Late `Locked` logs after a refund decision immediately refund that
-  depositor.
-- `AssetEscrow` callbacks carry the seller explicitly:
-  `release(address,bytes32,address,address,uint256,uint64)` and
-  `refund(address,bytes32,address,uint64)`. This is required so a race loser can be
-  refunded without touching the winner's leg. As with all callbacks, the first argument is
-  reserved for the reactive address injected by the proxy (pass `address(0)`).
-- `termsHash(bytes32)` on the reactive contract returns the canonical hash the UI passes
-  into `lock()`; a mismatch marks the order invalid and refunds the locked legs.
-- `via_ir` is enabled because the public `orders` mapping getter returns the full 22-field
-  `Order` struct, which exceeds the legacy EVM stack limit.
+| Hop | Chain | Delta from second lock |
+|---|---|---:|
+| Second lock observed | payment/asset chain | 0 s |
+| `react()` requests both callbacks | Reactive Lasna | **0 s** |
+| First release | origin chain A | **+1 s** |
+| Second release | origin chain B | **+2 s** |
 
-Run `forge build && forge test -vv`. Deployment, funding and verification scripts
-live in `script/`, `scripts/` and `ts/`.
+Full receipts and the 1-second caveat: [docs/LATENCY.md](docs/LATENCY.md).
 
-## Foundry
+## Why Reactive / Omni is necessary
 
-**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**
+A legacy Reactive network with ~7 s blocks would add **7–14 s** to the arbiter hop alone. On Lasna's ~1 s finality the decision lands in the same second as the second lock. For an OTC/RFQ market maker that window is live inventory and price risk on both legs; collapsing it makes a reactive contract the settlement layer itself, not an alert on top of a slow bridge.
 
-Foundry consists of:
+## What is guaranteed, and what is not
 
-- **Forge**: Ethereum testing framework (like Truffle, Hardhat and DappTools).
-- **Cast**: Swiss army knife for interacting with EVM smart contracts, sending transactions and getting chain data.
-- **Anvil**: Local Ethereum node, akin to Ganache, Hardhat Network.
-- **Chisel**: Fast, utilitarian, and verbose solidity REPL.
+**Guaranteed by the contracts**
 
-## Documentation
+- No funds move until both valid legs are observed: escrows hold each leg until a callback from the pinned proxy with the injected reactive sender.
+- Both releases are requested in **one** `react()` transaction with **one** nonce. A `termsHash`, token, amount, deadline or party mismatch marks the order invalid and refunds the locked legs.
+- Once settlement is requested it can never become a refund. `_requestSettle` returns when `refundRequested`; the cron sweep never turns a settling order into a refund. Only a race loser or a late/invalid lock is refunded.
+- The nonce must strictly increase and terminal `RELEASED` / `REFUNDED` states are final; repeated callbacks are no-ops. A late lock after a refund decision refunds that depositor immediately.
+- The RC owner cannot change a venue while an order is in flight (`VenueInUse`), and `rescueToken` cannot touch locked balances.
 
-https://book.getfoundry.sh/
+**Not atomic**
 
-## Usage
+- The two releases are separate transactions on two chains. If a callback is dropped, permissionless `retry()` or the bounded cron sweep (at most 8 orders per tick, 30 s cooldown) finishes the open leg. A single terminal event closes only its own leg.
+- Correctness depends on the RC staying funded: `SYSTEM.debt(rc) == 0`. When debt is positive, Reactive pauses delivery until a top-up.
 
-### Build
+**Trust model**
 
-```shell
-$ forge build
-```
-
-### Test
-
-```shell
-$ forge test
-```
-
-### Format
-
-```shell
-$ forge fmt
-```
-
-### Gas Snapshots
-
-```shell
-$ forge snapshot
-```
-
-### Anvil
-
-```shell
-$ anvil
-```
-
-### Deploy
-
-Deployment, funding and verification scripts are maintained in the tooling PR; this package
-contains only the contracts and their unit tests.
-
-### Cast
-
-```shell
-$ cast <subcommand>
-```
-
-### Help
-
-```shell
-$ forge --help
-$ anvil --help
-$ cast --help
-```
+One neutral arbiter on Lasna, no off-chain keeper and no shared preimage. The owner can register venues and rescue only unlocked reserves; it cannot redirect a live order or take escrowed funds. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the live addresses and [docs/PLATFORM.md](docs/PLATFORM.md) for the public read API.
 
 ## Architecture
 
-Handshake is a multi-chain DvP: the buyer pays `tUSD`, the seller delivers `tASSET`, and a
-single arbiter on Reactive Lasna decides the settlement. One RC registers a venue for each
-of Base Sepolia, Unichain Sepolia and Ethereum Sepolia; the six token-agnostic escrows
-support 24 directed routes, and `termsHash` is bound per order and venue. The UI reads that
-chain catalog from `ui/public/markets.json` and escrow addresses from the RC's on-chain
-venue registry. There is no market selector: the trade ticket's arrow flips the direction,
-leaving the seller field blank creates an open order, and the order book aggregates routes
-with direction and open filters. The sequence below shows a named-seller flow; proofs and
-addresses are in [DEPLOYMENT.md](docs/DEPLOYMENT.md), and the venue model in [MARKETS.md](docs/MARKETS.md).
+One reactive contract on Lasna serves **all 24 directed routes** across Base Sepolia, Unichain Sepolia and Ethereum Sepolia — not one contract per market. It registers a venue per chain; six token-agnostic escrows hold the legs. The UI reads the chain catalog from `ui/public/markets.json` and escrow addresses from the RC's on-chain venue registry. The trade ticket's arrow flips direction, a blank seller creates an open order, and the order book aggregates routes. The sequence below is a named-seller flow; contract-level design notes are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ### Components and event flow
 
@@ -126,7 +55,7 @@ flowchart LR
 
     subgraph LASNA["Reactive Lasna (5318007)"]
         RC["HandshakeReactive<br/>order state machine + arbiter"]
-        SUB["setVenue() per chain: 19 subscriptions<br/>6 topics x 3 chains + legacy Cron10"]
+        SUB["setVenue() per chain: 19 subscriptions<br/>6 topics x 3 chains + one cron heartbeat"]
         RC --- SUB
     end
 
@@ -157,8 +86,7 @@ flowchart LR
     TASSET --- AE
 ```
 
-The third registered chain (Ethereum Sepolia, `11155111`) follows the same shape with its
-own payment/asset escrow pair and callback proxy; it is omitted from the diagram for clarity.
+The third registered chain (Ethereum Sepolia, `11155111`) follows the same shape with its own payment/asset escrow pair and callback proxy; it is omitted from the diagram for clarity. The live deployment uses legacy `Cron10` as the heartbeat; `main` carries Cron100-ready code for the future cutover.
 
 ### Sequence — named-seller settlement
 
@@ -195,7 +123,7 @@ sequenceDiagram
         SYS->>AE: chain callback proxy calls release(), injected rc arg = address(0)
         AE->>B: transfer tASSET, emit AssetReleased(orderId, buyer, amount, nonce)
     else deadline passes before both legs are seen
-        SYS->>RC: react(Cron10 log) from legacy system 0x0000000000000000000000000000000000fffFfF
+        SYS->>RC: react(cron heartbeat log) from legacy system 0x0000000000000000000000000000000000fffFfF
         RC->>RC: _sweep() - at most 8 orders per tick, 30s cooldown
         RC->>SYS: requestCallbackV_1_0: refund() for each seen, unclosed leg
         SYS->>PE: proxy calls refund(rc, orderId, nonce)
@@ -212,13 +140,18 @@ sequenceDiagram
     RC->>RC: assetClosed = true, isClosed(orderId) is now true
 ```
 
-Both callbacks are requested by the same `react()` transaction once both legs are recorded as
-seen; the first leg's `react()` only sets its own flag. A single nonce is shared by the release
-batch, and escrows accept a callback only when `nonce > leg.nonce`. Each terminal event is
-observed back on Lasna and closes only its own leg, so a dropped or late callback can be
-finished by `retry()` or the bounded cron sweep rather than silently closing the order.
+Both callbacks are requested by the same `react()` transaction once both legs are recorded as seen; the first leg's `react()` only sets its own flag. A single nonce is shared by the release batch, and escrows accept a callback only when `nonce > leg.nonce`. Each terminal event is observed back on Lasna and closes only its own leg, so a dropped or late callback can be finished by `retry()` or the bounded cron sweep rather than silently closing the order.
 
-Proven settlement loops (payment-first and asset-first) with their full transaction hashes
-are recorded in [DEPLOYMENT.md](docs/DEPLOYMENT.md); the on-chain measurement methodology and
-latency numbers are in [LATENCY.md](docs/LATENCY.md). The backend that indexes these events
-and serves the public REST/SSE API is documented in [PLATFORM.md](docs/PLATFORM.md).
+## Judge quickstart
+
+```bash
+forge install && forge test
+```
+
+Then, in under two minutes:
+
+1. Open [the live app](https://handshake-reactive.vercel.app) → **Faucet**; mint local testnet `tUSD` / `tASSET` to the connected wallet (no real funds).
+2. Go to **New trade**, pick a direction (e.g. Base Sepolia → Unichain Sepolia), leave the seller blank for an open order or enter one, set amounts, and submit.
+3. Follow **Order detail** to watch both legs lock, the single Lasna decision, and both releases; use **Track an order** to verify the same trail without a wallet.
+
+Proven settlement loops, refund loop and every transaction hash are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Tooling and preflight checks are in [docs/TOOLING.md](docs/TOOLING.md); the operator/API index is [docs/README.md](docs/README.md).
