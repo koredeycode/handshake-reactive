@@ -296,6 +296,10 @@ const tokenAbi = parseAbi([
   'function approve(address spender_, uint256 amount_) returns (bool)',
   'function balanceOf(address account_) view returns (uint256)',
 ]);
+/** Minimal ERC-20 metadata ABI: decimals()(uint8), read only from local chains. */
+const erc20MetadataAbi = parseAbi([
+  'function decimals() view returns (uint8)',
+]);
 
 const TOPICS = {
   paymentLocked: toEventSelector('PaymentLocked(bytes32,address,address,address,uint256,bytes32,uint256)'),
@@ -479,6 +483,31 @@ function legFor(ctx, chainKey, role) {
   };
 }
 
+/** Read a leg token's REAL on-chain decimals once per (chainKey, address).
+ *  The cache lives on ctx and is keyed by chain + lowercased address, so all 24
+ *  orders share a single decimals() RPC read per token. */
+async function decimalsForLeg(ctx, leg) {
+  if (!ctx.decimalsCache) ctx.decimalsCache = new Map();
+  const cacheKey = `${leg.chainKey}:${leg.token.toLowerCase()}`;
+  if (!ctx.decimalsCache.has(cacheKey)) {
+    const raw = await read(ctx, leg.chainKey, leg.token, erc20MetadataAbi, 'decimals');
+    const decimals = Number(raw);
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) {
+      throw new Error(`Invalid decimals() from token ${leg.token} on ${leg.chainKey}: ${raw}`);
+    }
+    ctx.decimalsCache.set(cacheKey, decimals);
+  }
+  return ctx.decimalsCache.get(cacheKey);
+}
+
+/** Authoritative amount conversion. createOrder's embedded amount, the escrow
+ *  lock amount, and the release callback amount must all come from here so the
+ *  same leg always resolves to the identical base-unit value (the escrows
+ *  revert WrongAmount if the callback amount != leg.amount). */
+async function amountForLeg(ctx, leg, humanAmount) {
+  return parseUnits(String(humanAmount), await decimalsForLeg(ctx, leg));
+}
+
 /** All 6 ordered (payment -> asset) routes over the three matrix chains. */
 function buildRoutes() {
   const routes = [];
@@ -518,17 +547,21 @@ async function ensureVenues(ctx) {
   return registered;
 }
 
-function orderSpec(ctx, scenario, paymentKey, assetKey, seller, durationSeconds) {
+async function orderSpec(ctx, scenario, paymentKey, assetKey, seller, durationSeconds) {
   const p = legFor(ctx, paymentKey, 'payment');
   const a = legFor(ctx, assetKey, 'asset');
   const orderId = makeOrderId(ctx.runTag, scenario);
+  // 100 whole payment tokens and 10 whole asset tokens, in each token's own
+  // base units. Reused verbatim by the locks and release callbacks below.
+  const paymentAmount = await amountForLeg(ctx, p, '100');
+  const assetAmount = await amountForLeg(ctx, a, '10');
   const data = encodeFunctionData({ abi: reactiveAbi, functionName: 'createOrder', args: [
     orderId, seller,
-    p.token, ctx.amounts.payment, BigInt(p.chainId), p.escrow,
-    a.token, ctx.amounts.asset, BigInt(a.chainId), a.escrow,
+    p.token, paymentAmount, BigInt(p.chainId), p.escrow,
+    a.token, assetAmount, BigInt(a.chainId), a.escrow,
     BigInt(durationSeconds),
   ] });
-  return { orderId, paymentLeg: p, assetLeg: a, data };
+  return { orderId, paymentLeg: p, assetLeg: a, data, paymentAmount, assetAmount };
 }
 
 async function createOrder(ctx, spec, label, txHashes) {
@@ -650,7 +683,7 @@ async function scenarioHappy(ctx, {
   label, paymentKey, assetKey,
   spec: presetSpec, order: presetOrder, txHashes: presetTxHashes, assertions: presetAssertions,
 }) {
-  const spec = presetSpec ?? orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS);
+  const spec = presetSpec ?? (await orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS));
   const txHashes = presetTxHashes ?? {};
   const assertions = presetAssertions ?? [];
   const order = presetOrder ?? await createOrder(ctx, spec, label, txHashes);
@@ -659,13 +692,19 @@ async function scenarioHappy(ctx, {
   const buyer = ctx.accounts.buyer;
   const seller = ctx.accounts.seller;
   const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
+  // Sequential so the decimals cache is populated before the next lookup:
+  // exactly one decimals() RPC read per (chain, token) across the whole run.
+  const pAmount = await amountForLeg(ctx, pLeg, '100');
+  const aAmount = await amountForLeg(ctx, aLeg, '10');
+  const paymentDecimals = await decimalsForLeg(ctx, pLeg);
+  const assetDecimals = await decimalsForLeg(ctx, aLeg);
 
   const pLock = await mintApproveLock(ctx, {
-    leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
+    leg: pLeg, orderId: spec.orderId, amount: pAmount,
     counterparty: ZERO_ADDRESS, depositor: buyer, termsHash, deadline: order[6],
   }, txHashes, `${label}:payment`);
   const aLock = await mintApproveLock(ctx, {
-    leg: aLeg, orderId: spec.orderId, amount: ctx.amounts.asset,
+    leg: aLeg, orderId: spec.orderId, amount: aAmount,
     counterparty: buyer.address, depositor: seller, termsHash, deadline: order[6],
   }, txHashes, `${label}:asset-winner`);
 
@@ -682,11 +721,11 @@ async function scenarioHappy(ctx, {
   const nonce = nonceOf(afterBoth);
   const pCb = await executeCallback(ctx, {
     leg: pLeg, kind: 'release', nonce,
-    args: { orderId: spec.orderId, recipient: seller.address, amount: ctx.amounts.payment },
+    args: { orderId: spec.orderId, recipient: seller.address, amount: pAmount },
   }, txHashes, `${label}:callback-payment-release`);
   const aCb = await executeCallback(ctx, {
     leg: aLeg, kind: 'release', nonce,
-    args: { orderId: spec.orderId, seller: seller.address, recipient: buyer.address, amount: ctx.amounts.asset },
+    args: { orderId: spec.orderId, seller: seller.address, recipient: buyer.address, amount: aAmount },
   }, txHashes, `${label}:callback-asset-release`);
 
   assert(Number((await getLeg(ctx, pLeg, spec.orderId))[6]) === LEG_STATE.RELEASED, 'payment leg RELEASED');
@@ -708,6 +747,10 @@ async function scenarioHappy(ctx, {
     paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'settled', txHashes, assertions,
     winner: seller.address, nonce: String(nonce),
+    amounts: {
+      paymentBaseUnits: String(pAmount), assetBaseUnits: String(aAmount),
+      paymentDecimals, assetDecimals,
+    },
   };
 }
 
@@ -715,7 +758,7 @@ async function scenarioRaceLoser(ctx, {
   label, paymentKey, assetKey,
   spec: presetSpec, order: presetOrder, txHashes: presetTxHashes, assertions: presetAssertions,
 }) {
-  const spec = presetSpec ?? orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS);
+  const spec = presetSpec ?? (await orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS));
   const txHashes = presetTxHashes ?? {};
   const assertions = presetAssertions ?? [];
   const order = presetOrder ?? await createOrder(ctx, spec, label, txHashes);
@@ -725,17 +768,23 @@ async function scenarioRaceLoser(ctx, {
   const winner = ctx.accounts.seller;
   const loser = ctx.accounts.loser;
   const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
+  // Sequential so the decimals cache is populated before the next lookup:
+  // exactly one decimals() RPC read per (chain, token) across the whole run.
+  const pAmount = await amountForLeg(ctx, pLeg, '100');
+  const aAmount = await amountForLeg(ctx, aLeg, '10');
+  const paymentDecimals = await decimalsForLeg(ctx, pLeg);
+  const assetDecimals = await decimalsForLeg(ctx, aLeg);
 
   const pLock = await mintApproveLock(ctx, {
-    leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
+    leg: pLeg, orderId: spec.orderId, amount: pAmount,
     counterparty: ZERO_ADDRESS, depositor: buyer, termsHash, deadline: order[6],
   }, txHashes, `${label}:payment`);
   const wLock = await mintApproveLock(ctx, {
-    leg: aLeg, orderId: spec.orderId, amount: ctx.amounts.asset,
+    leg: aLeg, orderId: spec.orderId, amount: aAmount,
     counterparty: buyer.address, depositor: winner, termsHash, deadline: order[6],
   }, txHashes, `${label}:asset-winner`);
   const lLock = await mintApproveLock(ctx, {
-    leg: aLeg, orderId: spec.orderId, amount: ctx.amounts.asset,
+    leg: aLeg, orderId: spec.orderId, amount: aAmount,
     counterparty: buyer.address, depositor: loser, termsHash, deadline: order[6],
   }, txHashes, `${label}:asset-loser`);
 
@@ -756,11 +805,11 @@ async function scenarioRaceLoser(ctx, {
 
   const pCb = await executeCallback(ctx, {
     leg: pLeg, kind: 'release', nonce: settleNonce,
-    args: { orderId: spec.orderId, recipient: winner.address, amount: ctx.amounts.payment },
+    args: { orderId: spec.orderId, recipient: winner.address, amount: pAmount },
   }, txHashes, `${label}:callback-payment-release`);
   const wCb = await executeCallback(ctx, {
     leg: aLeg, kind: 'release', nonce: settleNonce,
-    args: { orderId: spec.orderId, seller: winner.address, recipient: buyer.address, amount: ctx.amounts.asset },
+    args: { orderId: spec.orderId, seller: winner.address, recipient: buyer.address, amount: aAmount },
   }, txHashes, `${label}:callback-winner-release`);
   const lCb = await executeCallback(ctx, {
     leg: aLeg, kind: 'refund', nonce: nonceOf(afterLoser),
@@ -788,6 +837,10 @@ async function scenarioRaceLoser(ctx, {
     paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'settled', txHashes, assertions,
     winner: winner.address, loser: loser.address, nonce: String(settleNonce),
+    amounts: {
+      paymentBaseUnits: String(pAmount), assetBaseUnits: String(aAmount),
+      paymentDecimals, assetDecimals,
+    },
   };
 }
 
@@ -795,18 +848,24 @@ async function scenarioStalledExpiry(ctx, {
   label, paymentKey, assetKey,
   spec: presetSpec, order: presetOrder, txHashes: presetTxHashes, assertions: presetAssertions,
 }, phase = 'all') {
-  const spec = presetSpec ?? orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS);
+  const spec = presetSpec ?? (await orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS));
   const txHashes = presetTxHashes ?? {};
   const assertions = presetAssertions ?? [];
   const order = presetOrder ?? await createOrder(ctx, spec, label, txHashes);
   const pLeg = spec.paymentLeg;
   const aLeg = spec.assetLeg;
+  // Sequential so the decimals cache is populated before the next lookup:
+  // exactly one decimals() RPC read per (chain, token) across the whole run.
+  const pAmount = await amountForLeg(ctx, pLeg, '100');
+  const aAmount = await amountForLeg(ctx, aLeg, '10');
+  const paymentDecimals = await decimalsForLeg(ctx, pLeg);
+  const assetDecimals = await decimalsForLeg(ctx, aLeg);
 
   if (phase !== 'finish') {
     // Payment lock + Locked-log relay must land before the shared 30s deadline.
     const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
     const pLock = await mintApproveLock(ctx, {
-      leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
+      leg: pLeg, orderId: spec.orderId, amount: pAmount,
       counterparty: ZERO_ADDRESS, depositor: ctx.accounts.buyer, termsHash, deadline: order[6],
     }, txHashes, `${label}:payment`);
     await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${label}:react-payment-locked`, txHashes);
@@ -848,6 +907,10 @@ async function scenarioStalledExpiry(ctx, {
     paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
     paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'refunded', txHashes, assertions, nonce: String(nonce),
+    amounts: {
+      paymentBaseUnits: String(pAmount), assetBaseUnits: String(aAmount),
+      paymentDecimals, assetDecimals,
+    },
   };
 }
 
@@ -855,15 +918,21 @@ async function scenarioStalledUnresolved(ctx, {
   label, paymentKey, assetKey,
   spec: presetSpec, order: presetOrder, txHashes: presetTxHashes, assertions: presetAssertions,
 }) {
-  const spec = presetSpec ?? orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS);
+  const spec = presetSpec ?? (await orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS));
   const txHashes = presetTxHashes ?? {};
   const assertions = presetAssertions ?? [];
   const order = presetOrder ?? await createOrder(ctx, spec, label, txHashes);
   const pLeg = spec.paymentLeg;
   const aLeg = spec.assetLeg;
   const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
+  // Sequential so the decimals cache is populated before the next lookup:
+  // exactly one decimals() RPC read per (chain, token) across the whole run.
+  const pAmount = await amountForLeg(ctx, pLeg, '100');
+  const aAmount = await amountForLeg(ctx, aLeg, '10');
+  const paymentDecimals = await decimalsForLeg(ctx, pLeg);
+  const assetDecimals = await decimalsForLeg(ctx, aLeg);
   const pLock = await mintApproveLock(ctx, {
-    leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
+    leg: pLeg, orderId: spec.orderId, amount: pAmount,
     counterparty: ZERO_ADDRESS, depositor: ctx.accounts.buyer, termsHash, deadline: order[6],
   }, txHashes, `${label}:payment`);
   await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${label}:react-payment-locked`, txHashes);
@@ -875,6 +944,10 @@ async function scenarioStalledUnresolved(ctx, {
     paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
     paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'awaitingLock', txHashes, assertions, nonce: '0',
+    amounts: {
+      paymentBaseUnits: String(pAmount), assetBaseUnits: String(aAmount),
+      paymentDecimals, assetDecimals,
+    },
   };
 }
 
@@ -973,10 +1046,9 @@ async function main() {
     v.paymentEscrow = Z(v.paymentEscrow); v.assetEscrow = Z(v.assetEscrow);
     ctx.chainConfig[v.key] = v;
   }
-  ctx.amounts = {
-    payment: parseUnits(env.PAYMENT_AMOUNT ?? '100', 6),
-    asset: parseUnits(env.ASSET_AMOUNT ?? '10', 18),
-  };
+  // Amounts are no longer pre-computed with hard-coded decimals: amountForLeg()
+  // is authoritative and converts 100 payment / 10 asset human tokens using
+  // each token's real decimals() read on its own local chain (cached per token).
   // Fixed, well-known Anvil dev keys. All are funded via anvil_setBalance, so
   // these flows do not depend on the keystore or on any live wallet.
   ctx.accounts = {
@@ -1031,7 +1103,7 @@ async function main() {
         jobs.push({
           kind: def.kind, label, route: route.label,
           paymentKey: route.paymentKey, assetKey: route.assetKey,
-          spec: orderSpec(ctx, label, route.paymentKey, route.assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS),
+          spec: await orderSpec(ctx, label, route.paymentKey, route.assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS),
           txHashes: {}, assertions: [], order: null, result: null,
         });
       }

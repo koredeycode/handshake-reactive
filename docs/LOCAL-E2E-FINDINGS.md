@@ -135,6 +135,12 @@ In an earlier run, the relay's immediate post-flow API check saw `awaitingLock` 
 ### F8 — One `PAYMENT_CLOSED` stage was not folded into the order flags
 In the 24-order run, `unichain-to-sepolia:race-loser` (`0x30f268ac…6443d`) is settled on-chain (RC `paymentClosed=true`, `assetClosed=true`) and its timeline contains both `PAYMENT_CLOSED` and `ASSET_CLOSED` stages, but the API row kept `paymentClosed=false` and reported `settling`. All other 23 orders matched their expected status. This is an indexer fold/event-ordering gap, not a contract failure; the on-chain receipt for the payment terminal succeeded and emitted `PAYMENT_CLOSED` with nonce 1.
 
+### Decimal-aware simulation amounts (fixed)
+The relay previously used fixed 6/18-decimal amounts for every leg, which was wrong on Unichain where venue roles are inverted (payment token = 18-decimal tASSET, asset token = 6-decimal tUSD). It now reads `decimals()` per token and uses 100 whole payment tokens / 10 whole asset tokens on every route. The faucet in local mode also reads `decimals()` on-chain (with the registry as fallback) and shows "decimals read from chain (N)". Verified wallet balances after the rerun: 200 tUSD / 40 tASSET on Base, 200 tASSET / 40 tUSD on Unichain, 200 tUSD / 40 tASSET on Sepolia — all sane.
+
+### Race-loser fold gap in the 24-order run (F10)
+Four `race-loser` orders (`unichain-to-base`, `unichain-to-sepolia`, `sepolia-to-base`, `sepolia-to-unichain`) are settled on-chain but the API reports `settling` (a per-leg closure/timeline fold gap, same family as F8). The other 20/24 orders matched their expected status. Order status and funds are correct on-chain; this is projection-only.
+
 ### Local faucet/token registry (fixed)
 The UI's bundled curated catalog contains the real testnet token addresses, which have no contract on the forks, so the faucet mint targeted non-existent tokens. In `VITE_LOCAL_E2E=1` mode, `ui/src/lib/config.ts` now supplies the six deterministic local token addresses and `ui/src/lib/tokenDisplay.ts` builds the curated registry from them. API-seeded rows with real testnet addresses are ignored in local mode, so the faucet shows only the locally mintable `tUSD` (6 dec) and `tASSET` (18 dec) per chain.
 
@@ -186,3 +192,4 @@ Individual steps: `start-chains.sh`, `deploy-local.sh`, `start-postgres.sh`, `st
 - `docs/LOCAL-E2E-FINDINGS.md`, `docs/screenshots/local-e2e/*.png`
 
 No contract source was changed. No live transaction was sent.
+- Local faucet decimals are now verified on-chain in `VITE_LOCAL_E2E=1` mode: `ui/src/pages/FaucetPage.tsx` reads `decimals()` from the selected token via the existing local public client, prefers that value for `parseUnits` (registry decimals only on read failure), warns in the console on a mismatch, and shows "decimals read from chain (N)" by the amount label; production mode is unchanged.

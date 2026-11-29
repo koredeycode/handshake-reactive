@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAccount, useChainId, useConnect, usePublicClient, useSwitchChain, useWriteContract } from 'wagmi'
 import { parseUnits, type Address, type Hex } from 'viem'
 import { Button, ChainMark, ExternalLink, TokenMark, inputClass } from '../components/ui'
 import { CHAIN_IDS, CHAIN_LABELS, GAS_LINKS, TRADING_CHAIN_KEYS, type TradingChainKey } from '../lib/chains'
+import { LOCAL_E2E } from '../lib/config'
 import { mintAbi } from '../lib/contracts'
 import { formatAmount } from '../lib/format'
 import { logClient } from '../lib/logs'
@@ -10,6 +11,27 @@ import { useErc20Balance } from '../lib/queries'
 import { txToast } from '../lib/toasts'
 import { useChainTokens, type ChainTokenOption } from '../lib/tokenDisplay'
 import { UNVERIFIED_LABEL, useTradeTicket } from '../lib/tradeTicket'
+
+/** Minimal ERC-20 decimals() surface for the local-only faucet verification read. */
+const decimalsAbi = [
+  {
+    type: 'function',
+    name: 'decimals',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [{ name: '', type: 'uint8' }],
+  },
+] as const
+
+/** The public client exposed by wagmi has readContract alongside the log/wait actions. */
+type FaucetClient = {
+  waitForTransactionReceipt: (args: { hash: Hex }) => Promise<unknown>
+  readContract: (args: {
+    address: Address
+    abi: typeof decimalsAbi
+    functionName: 'decimals'
+  }) => Promise<number>
+}
 
 function GasLinks({ chain }: { chain: TradingChainKey }) {
   return (
@@ -47,17 +69,55 @@ export default function FaucetPage() {
   const { connectors, connect, isPending: isConnecting } = useConnect()
   const { switchChainAsync, isPending: isSwitching } = useSwitchChain()
   const { writeContractAsync, isPending } = useWriteContract()
-  const client = logClient(usePublicClient({ chainId: CHAIN_IDS[chain] })) as unknown as {
-    waitForTransactionReceipt: (args: { hash: Hex }) => Promise<unknown>
-  } | null
+  const client = logClient(usePublicClient({ chainId: CHAIN_IDS[chain] })) as unknown as FaucetClient | null
   const balance = useErc20Balance(chain, token?.address, address)
+
+  // Local forks only: verify the registry's decimals against the deployed
+  // contract so a stale registry entry can never mint the wrong amount.
+  const [chainDecimals, setChainDecimals] = useState<{ address: string; value: number } | null>(null)
+  useEffect(() => {
+    setChainDecimals(null)
+    if (!LOCAL_E2E || !token || !client) return
+    let active = true
+    const selected = token
+    void (async () => {
+      try {
+        const value = await client.readContract({
+          address: selected.address as Address,
+          abi: decimalsAbi,
+          functionName: 'decimals',
+        })
+        if (!active) return
+        setChainDecimals({ address: selected.address, value })
+        if (selected.decimals !== value) {
+          console.warn(
+            `[faucet:local] ${selected.symbol} at ${selected.address}: registry decimals ` +
+              `(${selected.decimals}) disagree with on-chain decimals (${value}); using the on-chain value.`,
+          )
+        }
+      } catch {
+        // Read failed: fall back to the registry decimals (no UI note).
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [chain, client, token?.address, token?.decimals, token?.symbol])
+
+  // The on-chain value is used only in local mode and only for the token it was
+  // read for; a pending re-read falls back to the registry for that render.
+  const onChainDecimals =
+    LOCAL_E2E && token && chainDecimals && chainDecimals.address.toLowerCase() === token.address.toLowerCase()
+      ? chainDecimals.value
+      : null
+  const mintDecimals = onChainDecimals ?? token?.decimals
 
   const wrongChain = isConnected && connectedChainId !== CHAIN_IDS[chain]
   const mintable = !!token?.verified && !token.placeholder
   let parsed: bigint | null = null
   if (token) {
     try {
-      const candidate = parseUnits(amount.trim(), token.decimals)
+      const candidate = parseUnits(amount.trim(), mintDecimals ?? token.decimals)
       if (candidate > 0n) parsed = candidate
     } catch {
       parsed = null
@@ -197,7 +257,10 @@ export default function FaucetPage() {
           <label className="mt-4 block">
             <span className="mb-2 flex items-baseline justify-between text-xs font-medium text-ink-700">
               <span>Amount to mint</span>
-              <span className="text-[11px] font-normal text-ink-400">{token?.symbol ?? '—'}</span>
+              <span className="flex items-center gap-2 text-[11px] font-normal text-ink-400">
+                {onChainDecimals !== null && <span>decimals read from chain ({onChainDecimals})</span>}
+                <span>{token?.symbol ?? '—'}</span>
+              </span>
             </span>
             <input
               className={inputClass}
