@@ -19,6 +19,8 @@ Measured on-chain from the **second** lock (the first leg's age is irrelevant to
 
 Full receipts and the 1-second caveat: [docs/LATENCY.md](docs/LATENCY.md).
 
+Distribution across 24 settled loops in the local four-chain matrix (wall-clock, includes RPC/indexer delay): second lock → `react()` p50 **150 ms** / p95 **431 ms** / worst **759 ms**; second lock → second release p50 **344 ms** / p95 **1,695 ms** / worst **1,722 ms**. The live tagged RC's idle cron cost is ~67 lREACT/day; the prepared `Cron100` cutover would cut that to ~6.7 lREACT/day. Cost methodology and refund-path numbers: [docs/LATENCY.md](docs/LATENCY.md).
+
 ## Why Reactive / Omni is necessary
 
 A legacy Reactive network with ~7 s blocks would add **7–14 s** to the arbiter hop alone. On Lasna's ~1 s finality the decision lands in the same second as the second lock. For an OTC/RFQ market maker that window is live inventory and price risk on both legs; collapsing it makes a reactive contract the settlement layer itself, not an alert on top of a slow bridge.
