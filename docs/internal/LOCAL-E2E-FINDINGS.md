@@ -1,5 +1,7 @@
 # Local end-to-end simulation — findings
 
+> **Status: historical, superseded by the final run on `main`.** F8/F10 (and the underlying F2/F3 leg-projection gaps below) were fixed by PR #49: Base now honors local escrow env overrides (`F13`) and folds are serialized per order (`F14`), so `PAYMENT_CLOSED` can no longer be overwritten by a stale snapshot and race-loser settlements no longer get stuck at `settling`. The final 48-order / 541-transaction run on `main` reported **48/48 status matches, 204/204 required tx hashes present, 48/48 leg-state matches and 0 protocol violations**. Sections 1–8 below are kept as the investigation record; sections 9 and F13–F16 describe the fixes and final verification.
+
 **Branch:** `test/local-e2e-simulation` · **Base:** `317cc28` (`main` after PR #48)
 **Final run:** 2026-11-29 08:53–08:56Z UTC (24-order matrix, `KEEP_LOCAL=1`)
 **Scope:** four forked Anvil chains, a local Postgres, the real API and the real UI, all on `127.0.0.1`. **No testnet deployment, no live transaction, no live service or database was written.**
@@ -189,7 +191,7 @@ Individual steps: `start-chains.sh`, `deploy-local.sh`, `start-postgres.sh`, `st
 - `scripts/local-e2e/{relay.mjs,capture-ui.cjs,env.local.example}`
 - `api/src/config.ts` — allow HTTP `127.0.0.1` CORS origins (F1)
 - `.gitignore` — ignore `scripts/local-e2e/.local-*`
-- `docs/LOCAL-E2E-FINDINGS.md`, `docs/screenshots/local-e2e/*.png`
+- `docs/internal/LOCAL-E2E-FINDINGS.md`, `docs/screenshots/local-e2e/*.png`
 
 No contract source was changed. No live transaction was sent.
 - Local faucet decimals are now verified on-chain in `VITE_LOCAL_E2E=1` mode: `ui/src/pages/FaucetPage.tsx` reads `decimals()` from the selected token via the existing local public client, prefers that value for `parseUnits` (registry decimals only on read failure), warns in the console on a mismatch, and shows "decimals read from chain (N)" by the amount label; production mode is unchanged.
