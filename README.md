@@ -154,4 +154,14 @@ Then, in under two minutes:
 2. Go to **New trade**, pick a direction (e.g. Base Sepolia → Unichain Sepolia), leave the seller blank for an open order or enter one, set amounts, and submit.
 3. Follow **Order detail** to watch both legs lock, the single Lasna decision, and both releases; use **Track an order** to verify the same trail without a wallet.
 
+## Known limitations and next steps
+
+These are deliberate scope decisions, not hidden failures:
+
+- **No Reactive-independent escape hatch yet.** Today only the reactive contract can refund a locked leg (`refund` is `onlyServiceProvider` + `onlyCallbackSender`). If the RC ran out of lREACT or Reactive stopped delivering, a depositor would have no on-chain exit. Planned remedy: `emergencyRefund(orderId)` on each escrow, callable only by the depositor after `deadline + EMERGENCY_DELAY` (e.g. 7 days), refused once the leg is no longer `LOCKED`, and emitted as a distinct terminal refund event. Require `settleRequested == false` so a still-in-flight counter-leg release cannot be refunded out from under a settled trade; the 7-day delay is far beyond any honest settlement window. This needs new escrow code, tests for both the never-decided and already-settled cases, and a redeploy — it is **not** part of the live deployment.
+- **Settlement is eventual, not single-transaction atomic.** The two releases land in separate transactions; `retry()` and the bounded cron sweep finish a dropped leg. This is documented in the guarantees section above.
+- **Live contracts differ from `main`.** The live deployment is tagged `live-2026-11-27`; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and the linked diff. Cron100-ready contract changes are prepared but not deployed.
+- **Testnet demo tokens.** `TestUSD` / `TestAsset` are publicly mintable. A real testnet stablecoin route (Circle USDC on Base/Unichain Sepolia) is the next deployment step.
+- **Nowhere is a private key or `.env` committed.** The faucet uses testnet-only public mint functions.
+
 Proven settlement loops, refund loop and every transaction hash are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Tooling and preflight checks are in [docs/TOOLING.md](docs/TOOLING.md); the operator/API index is [docs/README.md](docs/README.md).
