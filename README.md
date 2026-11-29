@@ -144,6 +144,15 @@ sequenceDiagram
 
 Both callbacks are requested by the same `react()` transaction once both legs are recorded as seen; the first leg's `react()` only sets its own flag. A single nonce is shared by the release batch, and escrows accept a callback only when `nonce > leg.nonce`. Each terminal event is observed back on Lasna and closes only its own leg, so a dropped or late callback can be finished by `retry()` or the bounded cron sweep rather than silently closing the order.
 
+## Screenshots
+
+![Order book](docs/screenshots/local-e2e/01-home-desktop.png)
+![Settled order trail](docs/screenshots/local-e2e/03-settled-order-detail.png)
+![My orders, paginated](docs/screenshots/local-e2e/13-my-orders-paginated.png)
+![Expired order trail](docs/screenshots/local-e2e/14-expired-order-trail.png)
+
+The older 67-file screenshot archive is kept locally but no longer tracked; see [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) for the earlier gallery.
+
 ## Judge quickstart
 
 ```bash
