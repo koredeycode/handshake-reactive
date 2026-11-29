@@ -20,7 +20,8 @@
 #   - 3 venue registrations on the Lasna fork (one setVenue per chain)
 #   - "DEPLOY OK ...", "FUND OK ..." and "ASSERT subscriptionCount()==19 OK"
 #   - scripts/local-e2e/.local-addresses.env with sourceable `export KEY=value` lines
-#     (consumed by start-api.sh and the relay/UI scripts)
+#     (consumed by start-api.sh and the relay/UI scripts), including all six
+#     chain-local token aliases needed by the 24-order matrix relays
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -243,19 +244,33 @@ lines = [
     "export SEPOLIA_PAYMENT_ESCROW_ADDRESS=%s" % sep_pay,
     "export SEPOLIA_ASSET_ESCROW_ADDRESS=%s" % sep_asset,
 ]
-# Token addresses are informational (Fund.s.sol does not need them).
-tokens = (
-    ("PAYMENT_TOKEN_ADDRESS", "paymentToken"),
-    ("UNICHAIN_ASSET_TOKEN_ADDRESS", "assetToken"),
-    ("SEPOLIA_PAYMENT_TOKEN_ADDRESS", "sepoliaPaymentToken"),
-    ("SEPOLIA_ASSET_TOKEN_ADDRESS", "sepoliaAssetToken"),
+# Token addresses come from DeployScript's machine-readable LOCAL_TOKEN lines.
+# The manifest only carries four; the 24-order matrix also needs Base's asset
+# token and Unichain's payment token. Fail loudly if any of the six is absent.
+TOKEN_KEYS = (
+    "PAYMENT_TOKEN_ADDRESS",
+    "BASE_ASSET_TOKEN_ADDRESS",
+    "UNICHAIN_PAYMENT_TOKEN_ADDRESS",
+    "UNICHAIN_ASSET_TOKEN_ADDRESS",
+    "SEPOLIA_PAYMENT_TOKEN_ADDRESS",
+    "SEPOLIA_ASSET_TOKEN_ADDRESS",
 )
-for env_name, key in tokens:
-    value = manifest_addr(key)
-    if value:
-        lines.append("export %s=%s" % (env_name, value))
-        if env_name == "UNICHAIN_ASSET_TOKEN_ADDRESS":
-            lines.append("export ASSET_TOKEN_ADDRESS=%s" % value)
+token_re = re.compile(r"\bLOCAL_TOKEN\s+([A-Z][A-Z0-9_]*)\s+(0x[0-9a-fA-F]{40})(?![0-9a-fA-F])")
+token_lines = {}
+for match in token_re.finditer(text):
+    token_lines[match.group(1)] = match.group(2)
+
+missing = [key for key in TOKEN_KEYS if key not in token_lines]
+if missing:
+    sys.exit("ERROR: missing LOCAL_TOKEN lines in %s for: %s" % (log_path, ", ".join(missing)))
+for key in TOKEN_KEYS:
+    value = token_lines[key]
+    if value.lower() == ZERO:
+        sys.exit("ERROR: LOCAL_TOKEN %s is the zero address" % key)
+    lines.append("export %s=%s" % (key, value))
+
+# Legacy alias kept for existing tooling: the Unichain asset token.
+lines.append("export ASSET_TOKEN_ADDRESS=%s" % token_lines["UNICHAIN_ASSET_TOKEN_ADDRESS"])
 
 print("\n".join(lines))
 PY

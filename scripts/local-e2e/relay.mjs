@@ -7,14 +7,23 @@
  * whose scheme/host/port/path is not exactly one of the four local endpoints,
  * and every endpoint's eth_chainId is verified before a single tx is sent.
  *
+ * Matrix: all 6 ordered routes over base / unichain / sepolia, each running all
+ * four scenarios below = 24 orders. Route labels look like `base-to-unichain`;
+ * full scenario labels like `base-to-unichain:happy-settlement` seed the order
+ * IDs and appear in the report.
+ *
  * Scenarios (the RC requires the two legs of an order to live on DIFFERENT chains):
- *   A. happy-settlement  - payment on Base, asset on Unichain: both Locked logs
- *                          relayed to react(), both release callbacks executed,
- *                          both terminal events relayed back.
- *   B. race-loser        - payment on Base, two sellers lock asset on Sepolia:
- *                          winner settles, late loser is refunded.
- *   C. stalled-expiry    - payment only on Sepolia, time warp on Lasna,
- *                          permissionless expire(), refund callback + terminal.
+ *   happy-settlement   - both Locked logs relayed to react(), both release
+ *                        callbacks executed, both terminal events relayed back.
+ *   race-loser         - two sellers lock asset; winner settles, late loser
+ *                        is refunded.
+ *   stalled-expiry     - payment only, deadline passed, permissionless expire(),
+ *                        refund callback + terminal.
+ *   stalled-unresolved - payment only, deadline passed, NO decision.
+ *
+ * All 24 orders are created first with the 30s contract-minimum duration. Every
+ * lock / Locked-log relay and every happy/race flow completes before ONE Lasna
+ * time warp; only then are the stalled-expiry orders expired.
  *
  * Usage:
  *   node scripts/local-e2e/relay.mjs [--env <path>] [--api-url <url>] [--no-api]
@@ -60,6 +69,14 @@ const CALLBACK_PROXIES = Object.freeze({
 });
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const LEG_STATE = { NONE: 0, LOCKED: 1, RELEASED: 2, REFUNDED: 3 };
+const ORDER_DURATION_SECONDS = 60; // RC MIN_DURATION: all matrix orders share this deadline window
+const MATRIX_CHAINS = ['base', 'unichain', 'sepolia'];
+const SCENARIO_DEFS = Object.freeze([
+  { kind: 'happy', suffix: 'happy-settlement' },
+  { kind: 'race', suffix: 'race-loser' },
+  { kind: 'expiry', suffix: 'stalled-expiry' },
+  { kind: 'unresolved', suffix: 'stalled-unresolved' },
+]);
 
 /** Reject everything that is not exactly http://127.0.0.1:8545-8548/. */
 function assertLocalRpcUrl(raw, spec) {
@@ -462,6 +479,24 @@ function legFor(ctx, chainKey, role) {
   };
 }
 
+/** All 6 ordered (payment -> asset) routes over the three matrix chains. */
+function buildRoutes() {
+  const routes = [];
+  for (const paymentKey of MATRIX_CHAINS) {
+    for (const assetKey of MATRIX_CHAINS) {
+      if (paymentKey === assetKey) continue; // the RC requires two different chains
+      const label = `${paymentKey}-to-${assetKey}`;
+      routes.push({
+        label, paymentKey, assetKey,
+        paymentChainId: CHAIN_SPECS.find((s) => s.key === paymentKey).chainId,
+        assetChainId: CHAIN_SPECS.find((s) => s.key === assetKey).chainId,
+        scenarioLabels: SCENARIO_DEFS.map((d) => `${label}:${d.suffix}`),
+      });
+    }
+  }
+  return routes;
+}
+
 // ---------------------------------------------------------------------------
 // Flow steps
 // ---------------------------------------------------------------------------
@@ -611,31 +646,33 @@ async function getLeg(ctx, leg, orderId, seller) {
 // ---------------------------------------------------------------------------
 // Scenarios
 // ---------------------------------------------------------------------------
-async function scenarioHappy(ctx) {
-  const name = 'happy-settlement';
-  const txHashes = {};
-  const assertions = [];
-  const buyer = ctx.accounts.buyer;
-  const seller = ctx.accounts.seller;
-  const spec = orderSpec(ctx, name, 'base', 'unichain', ZERO_ADDRESS, 1800); // open order
-  const order = await createOrder(ctx, spec, name, txHashes);
+async function scenarioHappy(ctx, {
+  label, paymentKey, assetKey,
+  spec: presetSpec, order: presetOrder, txHashes: presetTxHashes, assertions: presetAssertions,
+}) {
+  const spec = presetSpec ?? orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS);
+  const txHashes = presetTxHashes ?? {};
+  const assertions = presetAssertions ?? [];
+  const order = presetOrder ?? await createOrder(ctx, spec, label, txHashes);
   const pLeg = spec.paymentLeg;
   const aLeg = spec.assetLeg;
+  const buyer = ctx.accounts.buyer;
+  const seller = ctx.accounts.seller;
   const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
 
   const pLock = await mintApproveLock(ctx, {
     leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
     counterparty: ZERO_ADDRESS, depositor: buyer, termsHash, deadline: order[6],
-  }, txHashes, `${name}:payment`);
+  }, txHashes, `${label}:payment`);
   const aLock = await mintApproveLock(ctx, {
     leg: aLeg, orderId: spec.orderId, amount: ctx.amounts.asset,
     counterparty: buyer.address, depositor: seller, termsHash, deadline: order[6],
-  }, txHashes, `${name}:asset-winner`);
+  }, txHashes, `${label}:asset-winner`);
 
-  await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${name}:react-payment-locked`, txHashes);
+  await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${label}:react-payment-locked`, txHashes);
   const afterPayment = await getOrder(ctx, spec.orderId);
   assert(afterPayment[7] === true, 'paymentSeen after payment lock relay');
-  await react(ctx, logToRecord(aLock.log, aLeg.chainId, 4), `${name}:react-asset-locked`, txHashes);
+  await react(ctx, logToRecord(aLock.log, aLeg.chainId, 4), `${label}:react-asset-locked`, txHashes);
   const afterBoth = await getOrder(ctx, spec.orderId);
   assert(afterBoth[7] === true && afterBoth[8] === true, 'both legs seen');
   assert(afterBoth[9] === true, 'settleRequested after both legs seen');
@@ -646,19 +683,19 @@ async function scenarioHappy(ctx) {
   const pCb = await executeCallback(ctx, {
     leg: pLeg, kind: 'release', nonce,
     args: { orderId: spec.orderId, recipient: seller.address, amount: ctx.amounts.payment },
-  }, txHashes, `${name}:callback-payment-release`);
+  }, txHashes, `${label}:callback-payment-release`);
   const aCb = await executeCallback(ctx, {
     leg: aLeg, kind: 'release', nonce,
     args: { orderId: spec.orderId, seller: seller.address, recipient: buyer.address, amount: ctx.amounts.asset },
-  }, txHashes, `${name}:callback-asset-release`);
+  }, txHashes, `${label}:callback-asset-release`);
 
   assert(Number((await getLeg(ctx, pLeg, spec.orderId))[6]) === LEG_STATE.RELEASED, 'payment leg RELEASED');
   assert(Number((await getLeg(ctx, aLeg, spec.orderId, seller.address))[6]) === LEG_STATE.RELEASED,
     'asset leg RELEASED');
   assertions.push('both escrow legs RELEASED');
 
-  await react(ctx, logToRecord(pCb.log, pLeg.chainId, 3), `${name}:react-payment-released`, txHashes);
-  await react(ctx, logToRecord(aCb.log, aLeg.chainId, 3), `${name}:react-asset-released`, txHashes);
+  await react(ctx, logToRecord(pCb.log, pLeg.chainId, 3), `${label}:react-payment-released`, txHashes);
+  await react(ctx, logToRecord(aCb.log, aLeg.chainId, 3), `${label}:react-asset-released`, txHashes);
   const closed = await getOrder(ctx, spec.orderId);
   assert(closed[11] === true && closed[12] === true, 'paymentClosed and assetClosed on RC');
   assert(await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'isClosed', [spec.orderId]) === true,
@@ -666,48 +703,51 @@ async function scenarioHappy(ctx) {
   assertions.push('RC reports both legs closed (status settles via API later)');
 
   return {
-    scenario: name, orderId: spec.orderId,
+    scenario: label, orderId: spec.orderId,
     paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
+    paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'settled', txHashes, assertions,
     winner: seller.address, nonce: String(nonce),
   };
 }
 
-async function scenarioRaceLoser(ctx) {
-  const name = 'race-loser';
-  const txHashes = {};
-  const assertions = [];
+async function scenarioRaceLoser(ctx, {
+  label, paymentKey, assetKey,
+  spec: presetSpec, order: presetOrder, txHashes: presetTxHashes, assertions: presetAssertions,
+}) {
+  const spec = presetSpec ?? orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS);
+  const txHashes = presetTxHashes ?? {};
+  const assertions = presetAssertions ?? [];
+  const order = presetOrder ?? await createOrder(ctx, spec, label, txHashes);
+  const pLeg = spec.paymentLeg;
+  const aLeg = spec.assetLeg;
   const buyer = ctx.accounts.buyer;
   const winner = ctx.accounts.seller;
   const loser = ctx.accounts.loser;
-  const spec = orderSpec(ctx, name, 'base', 'sepolia', ZERO_ADDRESS, 1800);
-  const order = await createOrder(ctx, spec, name, txHashes);
-  const pLeg = spec.paymentLeg;
-  const aLeg = spec.assetLeg;
   const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
 
   const pLock = await mintApproveLock(ctx, {
     leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
     counterparty: ZERO_ADDRESS, depositor: buyer, termsHash, deadline: order[6],
-  }, txHashes, `${name}:payment`);
+  }, txHashes, `${label}:payment`);
   const wLock = await mintApproveLock(ctx, {
     leg: aLeg, orderId: spec.orderId, amount: ctx.amounts.asset,
     counterparty: buyer.address, depositor: winner, termsHash, deadline: order[6],
-  }, txHashes, `${name}:asset-winner`);
+  }, txHashes, `${label}:asset-winner`);
   const lLock = await mintApproveLock(ctx, {
     leg: aLeg, orderId: spec.orderId, amount: ctx.amounts.asset,
     counterparty: buyer.address, depositor: loser, termsHash, deadline: order[6],
-  }, txHashes, `${name}:asset-loser`);
+  }, txHashes, `${label}:asset-loser`);
 
-  await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${name}:react-payment-locked`, txHashes);
-  await react(ctx, logToRecord(wLock.log, aLeg.chainId, 4), `${name}:react-winner-locked`, txHashes);
+  await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${label}:react-payment-locked`, txHashes);
+  await react(ctx, logToRecord(wLock.log, aLeg.chainId, 4), `${label}:react-winner-locked`, txHashes);
   const settled = await getOrder(ctx, spec.orderId);
   assert(settled[9] === true, 'settleRequested after winner lock');
   assert(settled[18].toLowerCase() === winner.address.toLowerCase(), 'winner is first asset lock');
   const settleNonce = nonceOf(settled);
 
   // Late loser log: the RC must refund the loser without disturbing settlement.
-  await react(ctx, logToRecord(lLock.log, aLeg.chainId, 4), `${name}:react-loser-locked`, txHashes);
+  await react(ctx, logToRecord(lLock.log, aLeg.chainId, 4), `${label}:react-loser-locked`, txHashes);
   const afterLoser = await getOrder(ctx, spec.orderId);
   assert(afterLoser[9] === true, 'settleRequested survives late loser lock');
   assert(afterLoser[18].toLowerCase() === winner.address.toLowerCase(), 'winner unchanged');
@@ -717,15 +757,15 @@ async function scenarioRaceLoser(ctx) {
   const pCb = await executeCallback(ctx, {
     leg: pLeg, kind: 'release', nonce: settleNonce,
     args: { orderId: spec.orderId, recipient: winner.address, amount: ctx.amounts.payment },
-  }, txHashes, `${name}:callback-payment-release`);
+  }, txHashes, `${label}:callback-payment-release`);
   const wCb = await executeCallback(ctx, {
     leg: aLeg, kind: 'release', nonce: settleNonce,
     args: { orderId: spec.orderId, seller: winner.address, recipient: buyer.address, amount: ctx.amounts.asset },
-  }, txHashes, `${name}:callback-winner-release`);
+  }, txHashes, `${label}:callback-winner-release`);
   const lCb = await executeCallback(ctx, {
     leg: aLeg, kind: 'refund', nonce: nonceOf(afterLoser),
     args: { orderId: spec.orderId, seller: loser.address },
-  }, txHashes, `${name}:callback-loser-refund`);
+  }, txHashes, `${label}:callback-loser-refund`);
 
   assert(Number((await getLeg(ctx, aLeg, spec.orderId, winner.address))[6]) === LEG_STATE.RELEASED,
     'winner asset leg RELEASED');
@@ -733,9 +773,9 @@ async function scenarioRaceLoser(ctx) {
     'loser asset leg REFUNDED');
   assertions.push('winner RELEASED, loser REFUNDED on asset escrow');
 
-  await react(ctx, logToRecord(pCb.log, pLeg.chainId, 3), `${name}:react-payment-released`, txHashes);
-  await react(ctx, logToRecord(wCb.log, aLeg.chainId, 3), `${name}:react-winner-released`, txHashes);
-  await react(ctx, logToRecord(lCb.log, aLeg.chainId, 3), `${name}:react-loser-refunded`, txHashes);
+  await react(ctx, logToRecord(pCb.log, pLeg.chainId, 3), `${label}:react-payment-released`, txHashes);
+  await react(ctx, logToRecord(wCb.log, aLeg.chainId, 3), `${label}:react-winner-released`, txHashes);
+  await react(ctx, logToRecord(lCb.log, aLeg.chainId, 3), `${label}:react-loser-refunded`, txHashes);
   const closed = await getOrder(ctx, spec.orderId);
   assert(closed[11] === true && closed[12] === true, 'both RC legs closed after race');
   assert(await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'isClosed', [spec.orderId]) === true,
@@ -743,37 +783,47 @@ async function scenarioRaceLoser(ctx) {
   assertions.push('winner settlement intact; both RC legs closed');
 
   return {
-    scenario: name, orderId: spec.orderId,
+    scenario: label, orderId: spec.orderId,
     paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
+    paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'settled', txHashes, assertions,
     winner: winner.address, loser: loser.address, nonce: String(settleNonce),
   };
 }
 
-async function scenarioStalledExpiry(ctx) {
-  const name = 'stalled-expiry';
-  const txHashes = {};
-  const assertions = [];
-  const buyer = ctx.accounts.buyer;
-  const spec = orderSpec(ctx, name, 'sepolia', 'base', ZERO_ADDRESS, 300);
-  const order = await createOrder(ctx, spec, name, txHashes);
+async function scenarioStalledExpiry(ctx, {
+  label, paymentKey, assetKey,
+  spec: presetSpec, order: presetOrder, txHashes: presetTxHashes, assertions: presetAssertions,
+}, phase = 'all') {
+  const spec = presetSpec ?? orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS);
+  const txHashes = presetTxHashes ?? {};
+  const assertions = presetAssertions ?? [];
+  const order = presetOrder ?? await createOrder(ctx, spec, label, txHashes);
   const pLeg = spec.paymentLeg;
-  const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
+  const aLeg = spec.assetLeg;
 
-  const pLock = await mintApproveLock(ctx, {
-    leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
-    counterparty: ZERO_ADDRESS, depositor: buyer, termsHash, deadline: order[6],
-  }, txHashes, `${name}:payment`);
-  await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${name}:react-payment-locked`, txHashes);
-  const seen = await getOrder(ctx, spec.orderId);
-  assert(seen[7] === true && seen[8] === false, 'payment seen, no seller');
-  assertions.push('payment leg seen with no asset lock');
+  if (phase !== 'finish') {
+    // Payment lock + Locked-log relay must land before the shared 30s deadline.
+    const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
+    const pLock = await mintApproveLock(ctx, {
+      leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
+      counterparty: ZERO_ADDRESS, depositor: ctx.accounts.buyer, termsHash, deadline: order[6],
+    }, txHashes, `${label}:payment`);
+    await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${label}:react-payment-locked`, txHashes);
+    const seen = await getOrder(ctx, spec.orderId);
+    assert(seen[7] === true && seen[8] === false, 'payment seen, no seller');
+    assertions.push('payment leg seen with no asset lock');
+  }
+  if (phase === 'prepare') {
+    return { prepared: true, label, orderId: spec.orderId, txHashes, assertions };
+  }
 
-  await warpLasna(ctx, 400); // Lasna only; deadline is a Lasna timestamp.
+  // main() performs the ONE warpLasna(400) before calling this finish phase:
+  // expire() requires the deadline to have passed on the Lasna chain.
   const expireHash = await send(ctx, 'lasna', ctx.accounts.relayer, ctx.rcAddress,
     encodeFunctionData({ abi: reactiveAbi, functionName: 'expire', args: [spec.orderId] }),
-    `${name}:expire`).then((r) => r.hash);
-  txHashes[`${name}:expire`] = expireHash;
+    `${label}:expire`).then((r) => r.hash);
+  txHashes[`${label}:expire`] = expireHash;
   const expired = await getOrder(ctx, spec.orderId);
   assert(expired[10] === true, 'refundRequested after expire()');
   assert(expired[9] === false, 'settleRequested never true');
@@ -782,43 +832,48 @@ async function scenarioStalledExpiry(ctx) {
   const nonce = nonceOf(expired);
   const pCb = await executeCallback(ctx, {
     leg: pLeg, kind: 'refund', nonce, args: { orderId: spec.orderId },
-  }, txHashes, `${name}:callback-payment-refund`);
+  }, txHashes, `${label}:callback-payment-refund`);
   assert(Number((await getLeg(ctx, pLeg, spec.orderId))[6]) === LEG_STATE.REFUNDED,
     'payment leg REFUNDED after refund callback');
   assertions.push('payment escrow leg REFUNDED');
 
-  await react(ctx, logToRecord(pCb.log, pLeg.chainId, 3), `${name}:react-payment-refunded`, txHashes);
+  await react(ctx, logToRecord(pCb.log, pLeg.chainId, 3), `${label}:react-payment-refunded`, txHashes);
   const closed = await getOrder(ctx, spec.orderId);
   assert(closed[11] === true, 'paymentClosed on RC after refund terminal');
   assert(closed[9] === false, 'settleRequested still false');
   assertions.push('paymentClosed on RC; terminal refund relayed');
 
   return {
-    scenario: name, orderId: spec.orderId,
-    paymentChainId: pLeg.chainId, assetChainId: spec.assetLeg.chainId,
+    scenario: label, orderId: spec.orderId,
+    paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
+    paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'refunded', txHashes, assertions, nonce: String(nonce),
   };
 }
 
-async function scenarioStalledUnresolved(ctx) {
-  const name = 'stalled-unresolved';
-  const txHashes = {};
-  const assertions = [];
-  const buyer = ctx.accounts.buyer;
-  const spec = orderSpec(ctx, name, 'sepolia', 'unichain', ZERO_ADDRESS, 30);
-  const order = await createOrder(ctx, spec, name, txHashes);
+async function scenarioStalledUnresolved(ctx, {
+  label, paymentKey, assetKey,
+  spec: presetSpec, order: presetOrder, txHashes: presetTxHashes, assertions: presetAssertions,
+}) {
+  const spec = presetSpec ?? orderSpec(ctx, label, paymentKey, assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS);
+  const txHashes = presetTxHashes ?? {};
+  const assertions = presetAssertions ?? [];
+  const order = presetOrder ?? await createOrder(ctx, spec, label, txHashes);
   const pLeg = spec.paymentLeg;
+  const aLeg = spec.assetLeg;
   const termsHash = await read(ctx, 'lasna', ctx.rcAddress, reactiveAbi, 'termsHash', [spec.orderId]);
   const pLock = await mintApproveLock(ctx, {
     leg: pLeg, orderId: spec.orderId, amount: ctx.amounts.payment,
-    counterparty: ZERO_ADDRESS, depositor: buyer, termsHash, deadline: order[6],
-  }, txHashes, `${name}:payment`);
-  await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${name}:react-payment-locked`, txHashes);
-  await warpLasna(ctx, 400); // past deadline; deliberately no expire()/refund
+    counterparty: ZERO_ADDRESS, depositor: ctx.accounts.buyer, termsHash, deadline: order[6],
+  }, txHashes, `${label}:payment`);
+  await react(ctx, logToRecord(pLock.log, pLeg.chainId, 4), `${label}:react-payment-locked`, txHashes);
+  // No decision: main() warps Lasna once after all orders exist, but this order
+  // deliberately never calls expire()/refund, so the UI should derive STALLED.
   assertions.push('payment seen, deadline passed, no decision — UI should derive STALLED');
   return {
-    scenario: name, orderId: spec.orderId,
-    paymentChainId: pLeg.chainId, assetChainId: spec.assetLeg.chainId,
+    scenario: label, orderId: spec.orderId,
+    paymentChainId: pLeg.chainId, assetChainId: aLeg.chainId,
+    paymentTokenAddress: pLeg.token, assetTokenAddress: aLeg.token,
     expectedApiStatus: 'awaitingLock', txHashes, assertions, nonce: '0',
   };
 }
@@ -889,11 +944,14 @@ async function main() {
       ctx.tokens[chainKey][role] = maybeAddress(env, TOKEN_ALIASES[chainKey][role]) ?? ZERO_ADDRESS;
     }
   }
-  // Exactly the four token legs the three scenarios actually lock.
-  for (const [chainKey, role] of [['base', 'payment'], ['unichain', 'asset'],
-    ['sepolia', 'payment'], ['sepolia', 'asset']]) {
-    if (ctx.tokens[chainKey][role] === ZERO_ADDRESS) {
-      throw new Error(`Missing required token address for ${chainKey}/${role} in ${args.envFile}`);
+  // The 24-order matrix can lock any (chain, role) slot: every chain can be the
+  // payment leg and every chain can be the asset leg. Require a nonzero alias
+  // for all six slots (unset legs still need nonzero metadata for createOrder()).
+  for (const chainKey of MATRIX_CHAINS) {
+    for (const role of ['payment', 'asset']) {
+      if (ctx.tokens[chainKey][role] === ZERO_ADDRESS) {
+        throw new Error(`Missing required token address for ${chainKey}/${role} in ${args.envFile}`);
+      }
     }
   }
   // The RC's escrow registry is keyed by address alone: one physical address
@@ -928,6 +986,7 @@ async function main() {
     relayer: privateKeyToAccount(keccak256(stringToHex('handshake-local-e2e-relayer'))),
   };
 
+  const routes = buildRoutes();
   const report = {
     generatedAt: new Date().toISOString(),
     localOnlyGuard: {
@@ -937,6 +996,21 @@ async function main() {
     runId: ctx.runTag,
     rcAddress: ctx.rcAddress,
     accounts: Object.fromEntries(Object.entries(ctx.accounts).map(([k, a]) => [k, a.address])),
+    routes: routes.map((r) => ({
+      label: r.label,
+      from: r.paymentKey, fromChainId: r.paymentChainId,
+      to: r.assetKey, toChainId: r.assetChainId,
+      paymentChainId: r.paymentChainId, assetChainId: r.assetChainId,
+      scenarioLabels: [...r.scenarioLabels],
+    })),
+    tokenProvenance: {
+      source: 'TOKEN_ALIASES',
+      detail: 'Payment and asset token addresses are resolved per chain and role from TOKEN_ALIASES. '
+        + 'Asset legs are chain-local assets selected per chain/role, NOT bridged representations. '
+        + 'Where no chain-local token alias exists, the alias may resolve to an address deployed on a '
+        + 'different local chain; that is valid order metadata but such a leg cannot be locked on '
+        + 'that chain (see the run caveat).',
+    },
     scenarios: [],
   };
 
@@ -948,13 +1022,53 @@ async function main() {
     report.venues = await ensureVenues(ctx);
     await bestEffortCoverDebt(ctx);
 
-    const scenarios = [];
-    scenarios.push(await scenarioHappy(ctx));
-    scenarios.push(await scenarioRaceLoser(ctx));
-    // Run the unresolved case BEFORE any scenario warps Lasna time, so its
-    // 30s deadline also passes in wall-clock time for the UI screenshot.
-    scenarios.push(await scenarioStalledUnresolved(ctx));
-    scenarios.push(await scenarioStalledExpiry(ctx));
+    // One job per (route, scenario) = 6 routes x 4 scenarios = 24 orders. Each
+    // spec is built from the full route label so all order IDs are unique.
+    const jobs = [];
+    for (const route of routes) {
+      for (const def of SCENARIO_DEFS) {
+        const label = `${route.label}:${def.suffix}`;
+        jobs.push({
+          kind: def.kind, label, route: route.label,
+          paymentKey: route.paymentKey, assetKey: route.assetKey,
+          spec: orderSpec(ctx, label, route.paymentKey, route.assetKey, ZERO_ADDRESS, ORDER_DURATION_SECONDS),
+          txHashes: {}, assertions: [], order: null, result: null,
+        });
+      }
+    }
+    log('matrix-ready', { routes: routes.length, orders: jobs.length, durationSeconds: ORDER_DURATION_SECONDS });
+
+    // Phase A: create ALL orders first so their 30s deadlines are aligned and
+    // pass together in both chain time and wall-clock time.
+    for (const job of jobs) {
+      job.order = await createOrder(ctx, job.spec, job.label, job.txHashes);
+    }
+
+    // Phase B: finish every flow that must settle before the deadline - happy
+    // and race end-to-end, plus the payment-only preparation of both stalled
+    // cases (their Locked logs must also be relayed before the deadline).
+    for (const job of jobs) {
+      if (job.kind === 'happy') job.result = await scenarioHappy(ctx, job);
+      else if (job.kind === 'race') job.result = await scenarioRaceLoser(ctx, job);
+      else if (job.kind === 'expiry') await scenarioStalledExpiry(ctx, job, 'prepare');
+      else if (job.kind === 'unresolved') job.result = await scenarioStalledUnresolved(ctx, job);
+      else throw new Error(`Unknown scenario kind: ${job.kind}`);
+    }
+
+    // Phase C: the ONLY Lasna warp. All orders exist and all happy/race flows
+    // are processed; expire() below needs the deadline passed on-chain.
+    await warpLasna(ctx, 400);
+
+    // Phase D: finish only the stalled-expiry cases. Stalled-unresolved stays
+    // undecided on purpose (API awaitingLock / UI WAITING_FOR_EXPIRY).
+    for (const job of jobs) {
+      if (job.kind === 'expiry') job.result = await scenarioStalledExpiry(ctx, job, 'finish');
+    }
+
+    const scenarios = jobs.map((job) => {
+      if (!job.result) throw new Error(`Missing result for ${job.label}`);
+      return job.result;
+    });
     report.scenarios = scenarios;
     report.orderIds = scenarios.map((s) => s.orderId);
     report.apiVerification = ctx.apiCheck ? await checkApi(ctx, scenarios) : { enabled: false };

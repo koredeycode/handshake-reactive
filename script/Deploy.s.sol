@@ -126,6 +126,18 @@ contract DeployScript is Script {
         );
         console2.log("MANIFEST:", HandshakeSupport.manifest(rc, base.paymentToken, unichain.assetToken, base.venue.paymentEscrow, unichain.venue.assetEscrow));
 
+        // Publish every chain-local test token, not just the four legacy aliases.
+        // The 24-order matrix needs both legs of each route: Base has an asset
+        // token and Unichain has a payment token even though the manifest only
+        // carries the other two. Machine-readable LOCAL_TOKEN lines are parsed
+        // by scripts/local-e2e/deploy-local.sh into .local-addresses.env.
+        _publishToken("PAYMENT_TOKEN_ADDRESS", base.paymentToken);
+        _publishToken("BASE_ASSET_TOKEN_ADDRESS", base.assetToken);
+        _publishToken("UNICHAIN_PAYMENT_TOKEN_ADDRESS", unichain.paymentToken);
+        _publishToken("UNICHAIN_ASSET_TOKEN_ADDRESS", unichain.assetToken);
+        _publishToken("SEPOLIA_PAYMENT_TOKEN_ADDRESS", sepolia.paymentToken);
+        _publishToken("SEPOLIA_ASSET_TOKEN_ADDRESS", sepolia.assetToken);
+
         emit Deployed(HandshakeSupport.reactiveChainId(), rc);
         for (uint256 i = 0; i < venues.length; ++i) {
             emit Deployed(venues[i].chainId, venues[i].paymentEscrow);
@@ -136,6 +148,15 @@ contract DeployScript is Script {
         if (keccak256(bytes(HandshakeSupport.VM.envOr("AUTO_FUND", string("0")))) == keccak256("1")) {
             HandshakeSupport.fundAll(rc, venues);
         }
+    }
+
+    /// @notice Emits a parseable `LOCAL_TOKEN <KEY> <address>` line and mirrors it
+    ///         into the script process env for other scripts in the same run.
+    function _publishToken(string memory key_, address token_) internal {
+        require(token_ != address(0), string.concat("DeployScript: zero token for ", key_));
+        string memory value_ = HandshakeSupport.VM.toString(token_);
+        HandshakeSupport.VM.setEnv(key_, value_);
+        console2.log(string.concat("LOCAL_TOKEN ", key_), value_);
     }
 
     /// @notice Deploys both tokens and both escrows on one chain in a single broadcast.

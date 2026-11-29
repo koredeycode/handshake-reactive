@@ -95,6 +95,10 @@ export VITE_LASNA_RPC="http://127.0.0.1:8545"
 export VITE_BASE_RPC="http://127.0.0.1:8546"
 export VITE_UNICHAIN_RPC="http://127.0.0.1:8547"
 export VITE_SEPOLIA_RPC="http://127.0.0.1:8548"
+# Make injected-wallet add/switch-chain use the Anvil RPCs (chain objects get
+# Anvil-only default+public URLs) with no public fallback. The chain ids are
+# real testnet ids, so without this a wallet could sign for the real network.
+export VITE_LOCAL_E2E=1
 # Safe only because VITE_RC_ADDRESS is the local RC from the addresses file;
 # the UI's own two-factor gate also refuses the known live RC address.
 export VITE_EXPIRE_ENABLED=1

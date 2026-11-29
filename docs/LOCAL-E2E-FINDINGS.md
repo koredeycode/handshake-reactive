@@ -1,14 +1,14 @@
 # Local end-to-end simulation — findings
 
 **Branch:** `test/local-e2e-simulation` · **Base:** `317cc28` (`main` after PR #48)
-**Run:** 2026-11-29T00:13:06Z → 00:15:41Z UTC
+**Final run:** 2026-11-29 08:53–08:56Z UTC (24-order matrix, `KEEP_LOCAL=1`)
 **Scope:** four forked Anvil chains, a local Postgres, the real API and the real UI, all on `127.0.0.1`. **No testnet deployment, no live transaction, no live service or database was written.**
 
 ---
 
 ## 1. Verdict
 
-The full Option B flow works end to end against local forks: the RC + six escrows deploy with **19 subscriptions**, four user-flow scenarios produce **46 real local transactions**, the indexer ingests events from all four chains and hydrates terms from the RC, all four orders reach the expected API status, and the UI renders Settled / Refunded / Waiting-for-expiry states from live data.
+The full Option B flow works end to end against local forks: the RC + six escrows deploy with **19 subscriptions**, a **6-route × 4-scenario matrix produces 24 orders and 271 real local transactions**, the indexer ingests events from all four chains and hydrates terms from the RC, 23/24 orders reach the expected API status (one `PAYMENT_CLOSED` fold gap documented as F8), and the UI renders Settled / Refunded / Waiting-for-expiry states from live data.
 
 Two **indexer projection gaps** were found (order status and timeline are correct, but some `orderLegs` rows are missing/stale). One **real local-dev CORS bug** was found and fixed. All other issues are harness gotchas documented below.
 
@@ -33,16 +33,18 @@ Local-only guard: RPC URLs are accepted only when `http:` + hostname `127.0.0.1`
 
 ---
 
-## 3. Simulated user flows
+## 3. Simulated user flows — 6 routes × 4 scenarios = 24 orders
 
-| Scenario | Order ID | Flow | API result |
-|---|---|---|---|
-| happy-settlement | `0x5f05d3ee…28b9` | Base payment lock + Unichain asset lock → `react()` → both callbacks → both terminal events | `settled` ✅ |
-| race-loser | `0x4517cd8e…6b95` | Base payment lock + two Sepolia asset sellers → winner settles, loser refunded | `settled` ✅ |
-| stalled-unresolved | `0xb3a3ad45…51de` | Sepolia payment lock, no seller, deadline passed, **no** `expire()` | `awaitingLock` → UI `WAITING_FOR_EXPIRY` ✅ |
-| stalled-expiry | `0x97f1e1c3…9029` | Sepolia payment lock, no seller, permissionless `expire()` → refund callback + terminal | `refunded` ✅ |
+All six ordered chain pairs were exercised (Base↔Unichain, Base↔Sepolia, Unichain↔Sepolia), each with four scenarios:
 
-Full per-tx hashes are in the run report (`scripts/local-e2e/.local-flow-report.json`, gitignored) and the console log.
+| Scenario suffix | Per route | Expected API status |
+|---|---|---|
+| `happy-settlement` | buyer locks payment, one seller locks asset, both callbacks replayed → both legs closed | `settled` |
+| `race-loser` | two asset sellers; winner settles, late loser refunded | `settled` |
+| `stalled-unresolved` | payment locked, no seller, deadline passed, no decision | `awaitingLock` → UI `WAITING_FOR_EXPIRY` |
+| `stalled-expiry` | payment locked, no seller, permissionless `expire()` → refund callback + terminal | `refunded` |
+
+Final matrix result: **24 orders, 271 local transactions**, status counts `settled 11`, `refunded 6`, `awaitingLock 6`, `settling 1` (the one lagging order is F8). Full per-order IDs and tx hashes are in the run report (`scripts/local-e2e/.local-flow-report.json`, gitignored) and the console log.
 
 ---
 
@@ -51,7 +53,7 @@ Full per-tx hashes are in the run report (`scripts/local-e2e/.local-flow-report.
 `/health`:
 
 ```json
-{"ok":true,"database":true,"subscriptionCount":4,"outboxDepth":56}
+{"ok":true,"database":true,"subscriptionCount":4,"outboxDepth":322}
 ```
 
 Chain statuses — all four `live`, one subscription each, no reconnects:
@@ -63,9 +65,9 @@ Chain statuses — all four `live`, one subscription each, no reconnects:
 11155111 live 1 lastBlock 12233354
 ```
 
-`/metrics` showed `outbox_depth 56`, `indexer_events_total{chain="5318007",event="orderStateChanged"} 22`, `indexer_events_total{chain="1301",event="assetLocked"} 1`, `indexer_events_total{chain="5318007",event="callbackRequest"} 6`, and local RPC traffic.
+`/metrics` showed `outbox_depth 322`, `indexer_events_total{chain="5318007",event="orderStateChanged"} 132`, `indexer_events_total{chain="1301",event="assetLocked"} 6`, `indexer_events_total{chain="5318007",event="callbackRequest"} 36`, and local RPC traffic.
 
-`/orders?limit=100` returned 4 items. A sampled race-loser order had:
+`/orders?limit=100` returned 24 items. A sampled race-loser order had:
 
 ```json
 {"status":"settled","settleRequested":true,"refundRequested":false,
@@ -129,6 +131,14 @@ In an earlier run, the relay's immediate post-flow API check saw `awaitingLock` 
 - Local broadcast accounts need `anvil_setBalance` on all four forks before `forge script --broadcast`.
 
 ---
+
+### F8 — One `PAYMENT_CLOSED` stage was not folded into the order flags
+In the 24-order run, `unichain-to-sepolia:race-loser` (`0x30f268ac…6443d`) is settled on-chain (RC `paymentClosed=true`, `assetClosed=true`) and its timeline contains both `PAYMENT_CLOSED` and `ASSET_CLOSED` stages, but the API row kept `paymentClosed=false` and reported `settling`. All other 23 orders matched their expected status. This is an indexer fold/event-ordering gap, not a contract failure; the on-chain receipt for the payment terminal succeeded and emitted `PAYMENT_CLOSED` with nonce 1.
+
+### Local wallet access
+`ui/src/wagmi.ts` now has a `VITE_LOCAL_E2E=1` mode (set by `scripts/local-e2e/start-ui.sh`) that clones all four chains with **only** the local Anvil RPC URLs in `rpcUrls.default.http` and `rpcUrls.public.http`, and installs a single local `http()` transport per chain with no public fallback. This is required because the local chain IDs collide with the real testnets: without it, MetaMask's add/switch-chain dialog would use the public testnet RPC and could send signatures to a real network. A wallet with those chains already cached must perform add/switch-chain again to pick up the local URLs.
+
+The relay signs local transactions with standard Anvil development keys; these are public, well-known keys, not secret funds. See `scripts/local-e2e/relay.mjs` for the buyer/seller/loser key constants and the addresses in the run report.
 
 ## 6. Screenshots (real local data)
 

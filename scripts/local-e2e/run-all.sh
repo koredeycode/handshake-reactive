@@ -14,6 +14,10 @@ say() { echo "==> $*" | tee -a "$RUN_LOG"; }
 run() { echo "+ $*" >> "$RUN_LOG"; "$@" 2>&1 | tee -a "$RUN_LOG"; }
 
 cleanup() {
+  if [[ "${KEEP_LOCAL:-0}" == "1" ]]; then
+    say "KEEP_LOCAL=1: leaving local services running for inspection"
+    return
+  fi
   say "cleanup: stopping local services"
   for f in "${DIR}/.local-ui-pid" "${DIR}/.local-api-pid"; do
     [[ -f "$f" ]] || continue
@@ -79,10 +83,14 @@ run bash "${DIR}/start-ui.sh"
 say "7/8 simulating buyer/seller flows and relaying cross-chain logs"
 sleep 8
 run node "${DIR}/relay.mjs" --api-url http://127.0.0.1:8080
-sleep 35 # let the 30s stalled order deadline pass in wall-clock time for the UI
+sleep 70 # let the 60s order deadlines pass in wall-clock time for the UI
 
 say "8/8 verifying indexer and capturing UI evidence"
 run bash "${DIR}/verify-api.sh"
 run node "${DIR}/capture-ui.cjs"
 
 say "DONE — screenshots in docs/screenshots/local-e2e/, run log at ${RUN_LOG}"
+if [[ "${KEEP_LOCAL:-0}" == "1" ]]; then
+  say "LOCAL STACK LEFT RUNNING: UI 5173, API 8080, RPC 8545-8548, DB 55432"
+  sleep 86400
+fi
