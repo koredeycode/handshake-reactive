@@ -17,7 +17,7 @@ Nothing here proposes a second RC — see the superseded note at the end.
 3. **`setVenue()` per chain** — `setVenue(chainId, paymentEscrow, assetEscrow)`
    is called **three times**, once per registered chain. Each call adds six
    topics for that chain; after all three, `subscriptionCount() == 19` (18 escrow
-   subscriptions + `Cron10`). Registration is repeatable with a *different*
+   subscriptions + 1 cron heartbeat: `Cron10` on the live tag, `Cron100` in the prepared code). Registration is repeatable with a *different*
    escrow pair: `VenueInUse()` reverts while any non-closed order references the
    chain. Verify with `venue(chainId)` and `registeredChainIds()`.
 4. **Fund** — `script/Fund.s.sol` (or `AUTO_FUND=1` during deploy), only after
