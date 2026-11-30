@@ -106,6 +106,19 @@ const ORDER_EVENTS = new Set<SseEventName>([
 ])
 
 const SOUND_KEY = 'handshake:notificationSound'
+const NOTIFICATIONS_KEY = 'handshake:notifications'
+
+function loadNotifications(): RealtimeNotification[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(NOTIFICATIONS_KEY) ?? '[]')
+    if (!Array.isArray(raw)) return []
+    return raw.slice(-50).filter((item) => item && typeof item.id === 'string' && typeof item.title === 'string')
+      .map((item) => ({ ...item, read: Boolean(item.read) }))
+  } catch {
+    return []
+  }
+}
 
 type AudioContextCtor = typeof AudioContext
 
@@ -179,7 +192,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const [resyncedAt, setResyncedAt] = useState<number | null>(null)
   const [delayedChains, setDelayedChains] = useState<number[]>([])
   const [keeperStatuses, setKeeperStatuses] = useState<Record<number, SseKeeperStatus>>({})
-  const [notifications, setNotifications] = useState<RealtimeNotification[]>([])
+  const [notifications, setNotifications] = useState<RealtimeNotification[]>(loadNotifications)
   const [reconnectKey, setReconnectKey] = useState(0)
   const [soundEnabled, setSoundEnabledState] = useState(() => {
     if (typeof window === 'undefined') return true
@@ -197,7 +210,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const baselineCursor = useRef<number | null>(null)
   const knownNotificationIds = useRef(new Set<string>())
   const soundedIds = useRef(new Set<string>())
-  const acknowledgedIds = useRef(new Set<string>())
+  const acknowledgedIds = useRef(new Set<string>(notifications.filter((item) => item.read).map((item) => item.id)))
   const soundEnabledRef = useRef(soundEnabled)
   const navigateRef = useRef(navigate)
   const acknowledgeRef = useRef<(id: string) => void>(() => undefined)
@@ -428,6 +441,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     queryClient.setQueryData(queryKeys.notifications(), notifications)
+    try {
+      window.localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(notifications.slice(-50)))
+    } catch {
+      // Storage can be disabled; in-memory notifications still work.
+    }
   }, [notifications, queryClient])
 
   const reconnecting = status !== 'open'

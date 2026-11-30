@@ -125,6 +125,7 @@ export default function LegCard({
       txToast(label, hash, chainKey, 'pending')
       await client?.waitForTransactionReceipt({ hash })
       txToast(label, hash, chainKey, 'confirmed')
+      void allowance.refetch()
       refresh()
     } catch (error) {
       setError(txErrorMessage(error, chainKey))

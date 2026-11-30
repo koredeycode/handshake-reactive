@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
+import { Bell } from 'lucide-react'
 import { CHAIN_LABELS, EXPLORER_NAMES, txUrl, type ChainKey } from './chains'
 import { normalizeOrderId } from './format'
 
@@ -185,6 +186,7 @@ export function notificationToast(args: {
     : undefined
   toast(args.title, {
     id: `note:${args.id}`,
+    icon: <Bell className='h-4 w-4 text-accent' />,
     description: args.body,
     duration: 8_000,
     ...(action ? { action } : {}),

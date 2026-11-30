@@ -2,12 +2,15 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useAccount, useChainId, useConnect, useDisconnect, type Connector } from 'wagmi'
-import { ArrowUpRight, Bell, ChevronDown, ClipboardList, Droplets, House, LogOut, Plus, Search, Volume2, VolumeX, Wallet, X } from 'lucide-react'
+import { ArrowUpRight, Bell, ChevronDown, ClipboardList, Copy, Droplets, House, LogOut, Plus, Search, Volume2, VolumeX, Wallet, X } from 'lucide-react'
 import { useBalanceGroups, useWalletBalances } from '../lib/balances'
+import { useOrderDetail } from '../lib/apiQueries'
 import { CHAIN_LABELS, chainKeyFromId } from '../lib/chains'
-import { copyText, normalizeOrderId, truncate } from '../lib/format'
+import { copyText, formatAmount, normalizeOrderId, truncate } from '../lib/format'
 import { useRealtime } from '../lib/RealtimeProvider'
 import { useCopyFeedback } from '../lib/proofs'
+import { deriveTokenDisplay, useTokenRegistry } from '../lib/tokenDisplay'
+import type { RealtimeNotification } from '../lib/RealtimeProvider'
 import { hasInjectedWallet } from '../wagmi'
 import { Button, ChainMark, ConvergenceMark, Notice, icon } from './ui'
 
@@ -263,6 +266,7 @@ function WalletControl() {
               }}
               className="inline-flex min-h-10 items-center px-1 text-[12px] text-ink-500 transition-colors hover:text-accent"
             >
+              <Copy {...icon} className='h-3 w-3' />
               {copied === 'address' ? 'Copied' : 'Copy address'}
             </button>
             <button
@@ -341,7 +345,7 @@ function RealtimeControls() {
         title={`Realtime stream: ${label}`}
         className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-line bg-paper-0 px-2 text-[10px] text-ink-500 sm:px-2.5"
       >
-        <span className={`h-1.5 w-1.5 rounded-full ${resyncedAt || status === 'open' ? 'bg-good' : status === 'reconnecting' ? 'bg-warn animate-pulse' : 'bg-ink-400'}`} />
+        <span className={`h-1.5 w-1.5 rounded-full ${resyncedAt || status === 'open' ? 'bg-good animate-pulse' : status === 'reconnecting' ? 'bg-warn animate-pulse' : 'bg-ink-400'}`} />
         <span className="hidden sm:inline">{label}</span>
       </span>
       <div className="relative" ref={root}>
@@ -392,7 +396,7 @@ function RealtimeControls() {
                   const details = (
                     <>
                       <p className="text-[12px] font-medium text-ink-900">{item.title}</p>
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-ink-500">{item.body}</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-ink-500"><NotificationDetails item={item} /></p>
                       <p className="mt-1 text-[10px] text-ink-400">{new Date(item.at).toLocaleTimeString()}</p>
                     </>
                   )
@@ -578,6 +582,34 @@ function LocalNetworkBanner() {
  * SSE health (staleness) and `keeper.status` debt (delayed chains). No keeper
  * is invented here — if no debt frame arrives, no banner is shown.
  */
+function NotificationDetails({ item }: { item: RealtimeNotification }) {
+  const orderId = normalizeOrderId(item.orderId)
+  const detail = useOrderDetail(orderId ?? undefined, { enabled: !!orderId }).data
+  const registry = useTokenRegistry().data
+  if (!detail) return <>{item.body}</>
+  const payChain = chainKeyFromId(detail.paymentChainId ?? 0) ?? 'base'
+  const assetChain = chainKeyFromId(detail.assetChainId ?? 0) ?? 'unichain'
+  const pay = deriveTokenDisplay(payChain, detail.paymentToken, registry)
+  const asset = deriveTokenDisplay(assetChain, detail.assetToken, registry)
+  const payAmount = formatAmount(BigInt(detail.paymentAmount ?? 0), pay.decimals, pay.symbol)
+  const assetAmount = formatAmount(BigInt(detail.assetAmount ?? 0), asset.decimals, asset.symbol)
+  let text = item.body
+  if (item.kind === 'counterparty_locked') {
+    text = /payment/i.test(item.title)
+      ? payAmount + ' ' + pay.symbol + ' deposited on ' + CHAIN_LABELS[payChain] + ' - your turn to deliver.'
+      : assetAmount + ' ' + asset.symbol + ' deposited on ' + CHAIN_LABELS[assetChain] + ' - settlement starting.'
+  } else if (item.kind === 'settled') {
+    text = payAmount + ' ' + pay.symbol + ' paid on ' + CHAIN_LABELS[payChain] + ' / ' + assetAmount + ' ' + asset.symbol + ' received on ' + CHAIN_LABELS[assetChain] + '.'
+  } else if (item.kind === 'refunded') {
+    text = detail.assetSeen
+      ? assetAmount + ' ' + asset.symbol + ' returned on ' + CHAIN_LABELS[assetChain] + '.'
+      : payAmount + ' ' + pay.symbol + ' returned on ' + CHAIN_LABELS[payChain] + '.'
+  } else if (item.kind === 'deadline_soon') {
+    text = payAmount + ' ' + pay.symbol + ' locked on ' + CHAIN_LABELS[payChain] + ' - deadline approaching.'
+  }
+  return <>{text}</>
+}
+
 function LiveBanners() {
   const { isStale, staleReason, delayedChains } = useRealtime()
   if (!isStale && delayedChains.length === 0) return null

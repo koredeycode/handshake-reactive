@@ -9,6 +9,7 @@ import { TradeTicketProvider } from './lib/tradeTicket'
 import { ApiProvider } from './lib/api'
 import { RealtimeProvider } from './lib/RealtimeProvider'
 import { Toaster } from 'sonner'
+import { CheckCircle2, Info, Loader2, XCircle } from 'lucide-react'
 import './index.css'
 
 const queryClient = new QueryClient({
@@ -41,6 +42,12 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                   closeButton
                   expand
                   visibleToasts={4}
+                  icons={{
+                    success: <CheckCircle2 className='h-4 w-4 text-good' />,
+                    error: <XCircle className='h-4 w-4 text-bad' />,
+                    loading: <Loader2 className='h-4 w-4 animate-spin text-accent' />,
+                    info: <Info className='h-4 w-4 text-ink-500' />,
+                  }}
                   toastOptions={{
                     classNames: {
                       toast: '!rounded-xl !border-line !bg-paper-0 !text-ink-900 !shadow-[0_18px_45px_rgba(24,24,27,0.12)]',

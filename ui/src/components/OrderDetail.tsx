@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAccount, usePublicClient, useWriteContract } from 'wagmi'
 import type { Address, Hex } from 'viem'
-import { ArrowUpRight, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, RefreshCw } from 'lucide-react'
 import { CHAIN_IDS, EXPLORER_NAMES, addressUrl } from '../lib/chains'
 import { configuredAddress, expireEnabled, useConfig } from '../lib/config'
 import { reactiveAbi } from '../lib/contracts'
@@ -181,6 +181,7 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
               legs={{ payment: paymentLeg.data, asset: assetLeg.data }}
               live
             />
+            <Button size="sm" icon={<ArrowDown {...icon} />} onClick={() => document.getElementById('order-actions')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Actions</Button>
             <Button size="sm" icon={<RefreshCw {...icon} />} onClick={refresh}>Refresh</Button>
             <CopyButton text={proofMarkdown} label="Copy proof bundle" />
             <CopyButton text={`${window.location.origin}/verify/${orderId}`} label="Copy link" />
@@ -353,29 +354,35 @@ export default function OrderDetail({ orderId }: { orderId: Hex }) {
         </details>
       </Panel>
 
-      <HopTimeline order={order} proof={proof.data} reason={reason} viewer={address} />
+      <section id="order-actions" className="scroll-mt-6 space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+          <h2 className="text-sm font-medium text-ink-900">Your actions</h2>
+          <p className="text-[11px] text-ink-500">Approve and lock your leg here. The settlement trail follows below.</p>
+        </div>
+        <div className="grid gap-6 xl:grid-cols-2">
+          <LegCard
+            kind="payment"
+            order={order}
+            leg={paymentLeg.data}
+            orderId={orderId}
+            refresh={refresh}
+            reason={reason}
+            refundTxHash={proof.data?.paymentRefunded?.txHash}
+          />
+          <LegCard
+            kind="asset"
+            order={order}
+            leg={assetLeg.data}
+            orderId={orderId}
+            refresh={refresh}
+            reason={reason}
+            refundTxHash={proof.data?.assetRefunded?.txHash}
+            refundDepositor={assetRefundDepositor}
+          />
+        </div>
+      </section>
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <LegCard
-          kind="payment"
-          order={order}
-          leg={paymentLeg.data}
-          orderId={orderId}
-          refresh={refresh}
-          reason={reason}
-          refundTxHash={proof.data?.paymentRefunded?.txHash}
-        />
-        <LegCard
-          kind="asset"
-          order={order}
-          leg={assetLeg.data}
-          orderId={orderId}
-          refresh={refresh}
-          reason={reason}
-          refundTxHash={proof.data?.assetRefunded?.txHash}
-          refundDepositor={assetRefundDepositor}
-        />
-      </div>
+      <HopTimeline order={order} proof={proof.data} reason={reason} viewer={address} />
 
       {confirmAction && (
         <ConfirmModal
