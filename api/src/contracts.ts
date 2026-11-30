@@ -16,7 +16,7 @@ import {
 export const DEPLOYMENTS = {
   systemContract: '0x8888888888888888888888888888888888888888',
   legacySystemContract: '0x0000000000000000000000000000000000fffFfF',
-  reactive: '0x037cef4c80c7424b2c7fb45770990b5763f67474',
+  reactive: '0xB6E8f776c38A32E9B8A2616CfD046AA4BB43288c',
   callbackProxies: {
     84532: '0x476F44b11F5C942c58f4c8E3d0300E5710743585',
     1301: '0x775c9B990ADe401060B78D0e98684eEf8d2466C1',
@@ -24,20 +24,20 @@ export const DEPLOYMENTS = {
   },
   venues: {
     84532: {
-      paymentEscrow: '0xebe1bd1c403158aa6a8375b7a63a87b47e8d08d0',
-      assetEscrow: '0xA1493823ede37E1cE4e3c0B862FC3389e98Bf85b',
+      paymentEscrow: '0x60caEfD0027ce7440188109a73C9852145D551E7',
+      assetEscrow: '0x7D5C695d8f95B71F8f03AbB7Ec8a6c788e10AF0f',
       paymentToken: '0x6d1Da6e00066f4b3A16Fec64010478165BAb34E6',
       assetToken: '0x1B07c8fc7FE5984a68b206152cC7d3352deD0f19',
     },
     1301: {
-      paymentEscrow: '0xa2ea651bd30Eb9212E5BCd272d3a9a877D6dFa38',
-      assetEscrow: '0x037CeF4c80C7424b2c7Fb45770990b5763f67474',
-      paymentToken: '0xbc2037b06278633968d869253f6f512562f86306',
+      paymentEscrow: '0x7d85bC6F0D5F36f2D432005B85bEbcfb652Cef07',
+      assetEscrow: '0xD62E88d0c025f37a90469f93fe8a84c8C092fB1f',
+      paymentToken: '0xf11f3c9d39cbbd2e12ee3e548b08b9b5bb00dddc',
       assetToken: '0x6d1Da6e00066f4b3A16Fec64010478165BAb34E6',
     },
     11155111: {
-      paymentEscrow: '0x5Ee944ddc392a9729d52702AB4c2e327848533a1',
-      assetEscrow: '0xbC2037B06278633968D869253F6F512562F86306',
+      paymentEscrow: '0x2dE7e853Ee90B726C042f6f1de1D3893D71621C6',
+      assetEscrow: '0xF11F3c9d39cBbd2E12eE3E548B08B9B5BB00DdDC',
       paymentToken: '0xD894D5bAade0C06137D45C616Cb9D2e6cbFa5fD4',
       assetToken: '0x9ffd2f7795fa3c029548c9faeac8da5cdb79047d',
     },
