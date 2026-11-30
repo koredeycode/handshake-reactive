@@ -86,7 +86,7 @@ export default function ConfirmModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-ink-900/40 p-3 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-ink-900/25 p-3 sm:items-center sm:p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget) onCancel()
       }}
@@ -96,7 +96,7 @@ export default function ConfirmModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
-        className="flex max-h-[88vh] w-full max-w-[440px] flex-col overflow-hidden rounded-2xl border border-line bg-paper-0 shadow-[0_24px_60px_rgba(24,24,27,0.22)]"
+        className="flex max-h-[88vh] w-full max-w-[440px] flex-col overflow-hidden rounded-xl border border-line bg-paper-0 shadow-sm"
       >
         <div className="flex min-w-0 items-start justify-between gap-3 border-b border-line px-4 py-4 sm:px-5">
           <div className="min-w-0">
@@ -114,7 +114,7 @@ export default function ConfirmModal({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
-          <dl className="divide-y divide-line rounded-xl border border-line bg-paper-50">
+          <dl className="divide-y divide-line rounded-lg border border-line">
             {details.map((detail) => (
               <div key={detail.label} className="flex min-w-0 flex-col gap-1 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                 <dt className="shrink-0 text-[11px] text-ink-400">{detail.label}</dt>
@@ -123,14 +123,14 @@ export default function ConfirmModal({
             ))}
           </dl>
           {gasNote && (
-            <p className="mt-3 flex items-start gap-2 rounded-xl border border-warn/25 bg-warn-soft px-3 py-2 text-[11px] leading-relaxed text-warn">
+            <p className="mt-3 flex items-start gap-2 rounded-lg border border-line bg-paper-50 px-3 py-2 text-[11px] leading-relaxed text-ink-700">
               <AlertTriangle {...icon} className="mt-0.5 shrink-0" />
               <span>{gasNote}</span>
             </p>
           )}
           {risks.length > 0 && (
-            <div className="mt-3 rounded-xl border border-warn/25 bg-warn-soft/60 px-3 py-2.5">
-              <p className="flex items-start gap-2 text-[11px] font-medium text-warn">
+            <div className="mt-3 rounded-lg border border-line bg-paper-50 px-3 py-2.5">
+              <p className="flex items-start gap-2 text-[11px] font-medium text-ink-800">
                 <AlertTriangle {...icon} className="mt-0.5 shrink-0" />
                 Token details are final
               </p>
@@ -143,7 +143,7 @@ export default function ConfirmModal({
                 it sends when releasing or refunding, that leg may never close and cannot be rescued.
               </p>
               {risks.map((risk, index) => (
-                <div key={`${risk.address ?? 'token'}-${index}`} className="mt-2 border-t border-warn/20 pt-2 text-[10px] leading-relaxed text-ink-500">
+                <div key={`${risk.address ?? 'token'}-${index}`} className="mt-2 border-t border-line pt-2 text-[10px] leading-relaxed text-ink-500">
                   {risk.address && <p className="tnum break-all font-mono text-ink-700">{risk.address}</p>}
                   <p>
                     Decimals: {risk.decimals ?? 'read from token metadata'} · Source:{' '}

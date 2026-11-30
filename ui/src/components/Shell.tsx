@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useAccount, useChainId, useConnect, useDisconnect, type Connector } from 'wagmi'
-import { ArrowUpRight, Bell, ChevronDown, ClipboardList, Droplets, House, LogOut, Plus, Search, Volume2, VolumeX, Wallet, X } from 'lucide-react'
+import { ArrowUpRight, Bell, ChevronDown, ClipboardList, Copy, Droplets, House, LogOut, Plus, Search, Volume2, VolumeX, Wallet, X } from 'lucide-react'
 import { useBalanceGroups, useWalletBalances } from '../lib/balances'
 import { CHAIN_LABELS, chainKeyFromId } from '../lib/chains'
 import { copyText, normalizeOrderId, truncate } from '../lib/format'
@@ -263,6 +263,7 @@ function WalletControl() {
               }}
               className="inline-flex min-h-10 items-center px-1 text-[12px] text-ink-500 transition-colors hover:text-accent"
             >
+              <Copy {...icon} className='h-3 w-3' />
               {copied === 'address' ? 'Copied' : 'Copy address'}
             </button>
             <button
@@ -341,7 +342,7 @@ function RealtimeControls() {
         title={`Realtime stream: ${label}`}
         className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-line bg-paper-0 px-2 text-[10px] text-ink-500 sm:px-2.5"
       >
-        <span className={`h-1.5 w-1.5 rounded-full ${resyncedAt || status === 'open' ? 'bg-good' : status === 'reconnecting' ? 'bg-warn animate-pulse' : 'bg-ink-400'}`} />
+        <span className={`h-1.5 w-1.5 rounded-full ${resyncedAt || status === 'open' ? 'bg-good animate-pulse' : status === 'reconnecting' ? 'bg-warn animate-pulse' : 'bg-ink-400'}`} />
         <span className="hidden sm:inline">{label}</span>
       </span>
       <div className="relative" ref={root}>
