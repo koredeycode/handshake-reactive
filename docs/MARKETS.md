@@ -7,7 +7,7 @@ transaction hashes and proof; this document explains how markets are represented
 
 ## Current model
 
-- RC: `0x037cef4c80c7424b2c7fb45770990b5763f67474` (Reactive Lasna, `5318007`).
+- RC: `0xB6E8f776c38A32E9B8A2616CfD046AA4BB43288c` (Reactive Lasna, `5318007`).
 - `setVenue(uint256 chainId, address paymentEscrow, address assetEscrow)` is
   called **once per registered chain**, not once for the whole system. Verify with
   `venue(chainId)` and `registeredChainIds()`.
@@ -26,9 +26,9 @@ transaction hashes and proof; this document explains how markets are represented
 
 | Chain | Payment escrow | Asset escrow | Callback proxy |
 |---|---|---|---|
-| Base Sepolia `84532` | `0xebe1bd1c403158aa6a8375b7a63a87b47e8d08d0` | `0xA1493823ede37E1cE4e3c0B862FC3389e98Bf85b` | `0x476F44b11F5C942c58f4c8E3d0300E5710743585` |
-| Unichain Sepolia `1301` | `0xa2ea651bd30Eb9212E5BCd272d3a9a877D6dFa38` | `0x037CeF4c80C7424b2c7Fb45770990b5763f67474` | `0x775c9B990ADe401060B78D0e98684eEf8d2466C1` |
-| Ethereum Sepolia `11155111` | `0x5Ee944ddc392a9729d52702AB4c2e327848533a1` | `0xbC2037B06278633968D869253F6F512562F86306` | `0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4` |
+| Base Sepolia `84532` | `0x60caEfD0027ce7440188109a73C9852145D551E7` | `0x7D5C695d8f95B71F8f03AbB7Ec8a6c788e10AF0f` | `0x476F44b11F5C942c58f4c8E3d0300E5710743585` |
+| Unichain Sepolia `1301` | `0x7d85bC6F0D5F36f2D432005B85bEbcfb652Cef07` | `0xD62E88d0c025f37a90469f93fe8a84c8C092fB1f` | `0x775c9B990ADe401060B78D0e98684eEf8d2466C1` |
+| Ethereum Sepolia `11155111` | `0x2dE7e853Ee90B726C042f6f1de1D3893D71621C6` | `0xF11F3c9d39cBbd2E12eE3E548B08B9B5BB00DdDC` | `0xAa14d9Cd0f788Ca23d11805986C1d8bd035D23b4` |
 
 ### The 18 event subscriptions + cron
 

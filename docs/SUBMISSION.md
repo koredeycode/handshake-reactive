@@ -1,76 +1,72 @@
 # DoraHacks submission — Handshake
 
-**Project name:** Handshake
-**Tagline:** Cross-chain OTC settlement: both legs release within 2s of the second lock, decided by one reactive tx on Lasna.
-**Track:** Every Second Counts (Reactive Omni Buildathon)
-**Repository:** https://github.com/koredeycode/handshake-reactive
-**Live app:** https://handshake-reactive.vercel.app
-**Demo video:** recording pending — shot list in [docs/DEMO-SCRIPT.md](docs/DEMO-SCRIPT.md)
-**BUIDL page:** paste the public DoraHacks URL here after submission
-**Deadline:** 2026-12-05 20:00 UTC
+Project name: Handshake
+Tagline: Cross-chain OTC settlement: both legs release within 2s of the second lock, decided by one reactive tx on Lasna.
+Track: Every Second Counts (Reactive Omni Buildathon)
+Repository: https://github.com/koredeycode/handshake-reactive
+Live app: https://handshake-reactive.vercel.app
+Demo video: recording pending; shot list in docs/DEMO-SCRIPT.md (add playable URL here)
+BUIDL page: add the public DoraHacks URL here
+Deadline: 2026-12-05 20:00 UTC
 
-## Deployed addresses
-
-Source: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Live contracts are built from tag `live-2026-11-27` (commit `1bb050e`); `main` has post-deployment hardening that is not yet live.
+## Deployed addresses (main commit bbc1540e, 2026-12-01)
 
 | Contract | Chain | Address |
 |---|---|---|
-| HandshakeReactive | Reactive Lasna (5318007) | `0x037cef4c80c7424b2c7fb45770990b5763f67474` |
-| PaymentEscrow | Base Sepolia (84532) | `0xebe1bd1c403158aa6a8375b7a63a87b47e8d08d0` |
-| AssetEscrow | Base Sepolia (84532) | `0xA1493823ede37E1cE4e3c0B862FC3389e98Bf85b` |
-| PaymentEscrow | Unichain Sepolia (1301) | `0xa2ea651bd30Eb9212E5BCd272d3a9a877D6dFa38` |
-| AssetEscrow | Unichain Sepolia (1301) | `0x037CeF4c80C7424b2c7Fb45770990b5763f67474` |
-| PaymentEscrow | Ethereum Sepolia (11155111) | `0x5Ee944ddc392a9729d52702AB4c2e327848533a1` |
-| AssetEscrow | Ethereum Sepolia (11155111) | `0xbC2037B06278633968D869253F6F512562F86306` |
+| HandshakeReactive | Reactive Lasna (5318007) | 0xB6E8f776c38A32E9B8A2616CfD046AA4BB43288c |
+| PaymentEscrow | Base Sepolia (84532) | 0x60caEfD0027ce7440188109a73C9852145D551E7 |
+| AssetEscrow | Base Sepolia (84532) | 0x7D5C695d8f95B71F8f03AbB7Ec8a6c788e10AF0f |
+| PaymentEscrow | Unichain Sepolia (1301) | 0x7d85bC6F0D5F36f2D432005B85bEbcfb652Cef07 |
+| AssetEscrow | Unichain Sepolia (1301) | 0xD62E88d0c025f37a90469f93fe8a84c8C092fB1f |
+| PaymentEscrow | Ethereum Sepolia (11155111) | 0x2dE7e853Ee90B726C042f6f1de1D3893D71621C6 |
+| AssetEscrow | Ethereum Sepolia (11155111) | 0xF11F3c9d39cBbd2E12eE3E548B08B9B5BB00DdDC |
 
-Testnet demo tokens: Base tUSD `0x6d1Da6e00066f4b3A16Fec64010478165BAb34E6` / tASSET `0x5802587852C915ce1DBeA8064cfc1eF90C14578c`; Unichain tASSET `0x5802587852C915ce1DBeA8064cfc1eF90C14578c` / tUSD `0x6d1Da6e00066f4b3A16Fec64010478165BAb34E6`; Sepolia tUSD `0xD894D5bAade0C06137D45C616Cb9D2e6cbFa5fD4` / tASSET `0x9ffd2f7795fa3c029548c9faeac8da5cdb79047d`.
+Testnet tokens are reused from the prior deployment; full table in docs/DEPLOYMENT.md. Sourcify exact matches are recorded in docs/SOURCIFY.md.
 
-## One settlement loop — Base → Unichain, payment-first
+## Settlement loop (Base -> Unichain)
 
-Order: `0xe895d8784acbe92e236f59ef1580a3709afefe5581032eddd6529f5449ac3327` (full hashes in [DEPLOYMENT.md](docs/DEPLOYMENT.md)).
-
-| Hop | Chain | Tx hash |
-|---|---|---|
-| createOrder | Reactive Lasna | `0x1b30171f772f0ef02cff21bd6c11b0783be83250e9e72e9d8264c3aa0bbbd7c2` |
-| PaymentLocked | Base Sepolia | `0x79d6acedf5577b6dc16bb45730124d6efde36d186b4d9c41e08614c9c3384713` |
-| AssetLocked | Unichain Sepolia | `0x8cd3eeb3bac806d5f448987b9873e549a65d691b7a28eca764dde4401a5b157f` |
-| react() with two CallbackRequests | Reactive Lasna | `0xb51d98b27406d644313d69c951f42c7fb2855cd915650ac8005dbd6f963da105` |
-| PaymentReleased | Base Sepolia | `0xa7ceb4de113f73466c1f711884ab768c9214a07bf200659952b26082baf75113` |
-| AssetReleased | Unichain Sepolia | `0x2a92c04431a74eda49849dbee7bc5db72839f86790dbc3d4d51c58644f41def7` |
-
-## One refund loop — timeout, payment-only
-
-Order: `0x4444444444444444444444444444444444444444444444444444444444444444`. All three hashes were re-verified on-chain from their receipts on 2026-11-30.
+Order 0xf5d1cf7580d9e0408f1bf3896ffc52dad6319a24b761164ff6c706755c88844a
 
 | Hop | Chain | Tx hash |
 |---|---|---|
-| PaymentLocked | Base Sepolia | `0x01a526e4a05814a828d3c88d5d55b26fa1a0d5d74a6afc3dfb85065699c1bd67` |
-| Cron-driven refund decision (CallbackRequest + OrderStateChanged) | Reactive Lasna | `0x6e373ced02f971e4ca522761a5538eed37765a77f8aeb75888e5126eb2077dca` |
-| PaymentRefunded | Base Sepolia | `0x68d6a8abb1419addd8c6ef59bda98eeb7c174c7c14ab674b68811a1d9e90033c` |
+| createOrder | Lasna | 0x47003626df47c32a7071363a38099e567ca68ae017e775eec6fb21e7072d72e3 |
+| PaymentLocked | Base Sepolia | 0x2f84dd83c7aacb2e99b3d28af1e0c33d5f9cc08dfddafa26a38f774734662e7d |
+| AssetLocked | Unichain Sepolia | 0x04ee99098dd577f6e86678c3df62af0048042993453c8428ecfca460395c4fce |
+| react() with two CallbackRequests | Lasna | 0xc96aff0ec08359a8bf53087af0560516631504f01b43288b7be03b0bb3552154 |
+| PaymentReleased | Base Sepolia | 0xfd34d671ebfdb9c8d689ea8e53ca4b7d0532c0f588f6875dbcaa9866ff21eee5 |
+| AssetReleased | Unichain Sepolia | 0x3eed37903d31280d3b1e9f34d0e3d088de17bf84f8a974a306155e20dc2d2d96 |
+
+## Refund loop (payment-only timeout)
+
+Order 0xbb35c0000b65456d0fd04ee66953c0cde9d4b9e56caf5b32ab3fcff2bacc82e0
+
+| Hop | Chain | Tx hash |
+|---|---|---|
+| createOrder | Lasna | 0x8219cf3cfa03a398e76d3c18117ccd1ea1fa01e209cf6ebf8d69ae17837ecefe |
+| PaymentLocked | Base Sepolia | 0x3f5e2da7351ca1a67fd002a48aa58ef70532cc63dbea3b9d4699ffeca85c17aa |
+| Cron100 refund decision | Lasna | 0xc231f2261c961fcb32748d06aa2ff94db06bbe35143786625657f9b213ca1e9e |
+| PaymentRefunded | Base Sepolia | 0x5d34bcd2a8ba0de78803126908e67b848d3a3f6ec30a67d854bf48f43e6c9d0c |
 
 ## Latency
 
 | Hop | Delta from second lock |
 |---|---:|
-| Second lock observed | 0 s |
 | react() requests both callbacks | 0 s |
 | First release | +1 s |
 | Second release | +2 s |
 
-On-chain block timestamps have 1-second resolution. Distribution across 24 local-matrix loops: second lock → react p50 150 ms / p95 431 ms / worst 759 ms; → second release p50 344 ms / p95 1,695 ms / worst 1,722 ms. Full methodology and cost numbers: [docs/LATENCY.md](docs/LATENCY.md).
+Timeout refund measured at 56 s from deadline to refund callback under Cron100. Details and caveats in docs/LATENCY.md.
 
-## Description (~190 words)
+## Description
 
-Handshake is a cross-chain OTC/RFQ settlement system built around a single reactive contract on Reactive Lasna. One contract registers a venue for each of Base Sepolia, Unichain Sepolia and Ethereum Sepolia, giving six token-agnostic escrows and 24 directed routes. A buyer and seller lock their legs on their own chains; when the second valid Locked log arrives, one react() transaction verifies the terms and requests both release callbacks with a single nonce. No keeper, shared preimage or off-chain escrow is in the settlement path. Measured from the second lock: the decision lands in the same second, the first release one second later and the second two seconds later. If a leg never arrives, a bounded cron sweep refunds the depositor instead. The contracts enforce the central delivery-versus-payment invariant — a settlement can never turn into a refund, and no funds move before both legs are seen. The public UI, REST/SSE indexer and no-wallet Verify page let anyone check every hop. The system is eventually atomic, not single-transaction atomic: retry() finishes a dropped callback. Live contracts are Sourcify-verified and traced to tag live-2026-11-27.
+Handshake is a cross-chain OTC/RFQ settlement system built around a single reactive contract on Reactive Lasna. One contract registers a venue per chain for Base Sepolia, Unichain Sepolia and Ethereum Sepolia, giving six token-agnostic escrows and 24 directed routes. A buyer and seller lock their legs on their own chains; when the second valid log arrives, one react() transaction verifies the terms and requests both release callbacks with a single nonce. No keeper, shared preimage or off-chain escrow is in the settlement path. Measured from the second lock, the decision lands in the same second and both releases follow within one and two seconds. If a leg never arrives, the Cron100 sweep refunds the depositor automatically; the measured refund path was 56 seconds. The contracts enforce the central delivery-versus-payment invariant: a settlement can never turn into a refund, and no funds move before both legs are seen. The public UI, REST/SSE indexer and no-wallet Verify page let anyone check every hop. Settlement is eventual, not single-transaction atomic; retry() finishes a dropped callback. Live contracts are Sourcify-verified exact matches.
 
-Built entirely during the event: repository history starts 2026-11-26 and all protocol, backend, frontend and proof work landed by 2026-11-29.
+Built during the event: repository history starts 2026-11-26; protocol, backend, frontend, local simulation and proof work landed by 2026-12-01.
 
-## Judge runbook (3 commands)
+## Judge runbook
 
-```bash
 git clone https://github.com/koredeycode/handshake-reactive.git && cd handshake-reactive
 forge install && forge test
 npm ci --prefix ui && npm run build --prefix ui
-```
 
-Then open the live app, mint faucet tokens, create a trade, and follow the order detail trail. No wallet funds or private keys are needed.
+Then open the live app, use the faucet, create a trade and follow the order detail trail. No wallet funds or private keys are needed.

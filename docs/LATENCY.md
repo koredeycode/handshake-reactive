@@ -1,83 +1,46 @@
-# Handshake — measured latency (full Option B, 2026-11-27)
+# Handshake — measured latency (Cron100 deployment, 2026-12-01)
 
 ## Method
 
-On-chain `block.timestamp` deltas (1-second granularity) from the transaction
-receipts of each proof hop. The observer in `ts/observe.ts` can record WebSocket
-arrival times for a higher-resolution figure; both are reported because EVM
-timestamps alone cannot prove sub-second differences. All hashes come from
-`scripts/proof.sh` and are listed in [`DEPLOYMENT.md`](./DEPLOYMENT.md).
+On-chain block.timestamp deltas from transaction receipts. Each chain has 1-second timestamp granularity and independent clocks, so the reactive hop reads as the same second (occasionally -1/+1) from different chains. All hashes are from docs/DEPLOYMENT.md.
 
-The measurement starts at the **second** origin lock: the loop cannot settle
-before both legs exist, so the first leg's age is irrelevant to the arbiter's
-critical path.
+Measurement starts at the SECOND origin lock: the arbiter cannot settle before both legs exist.
 
-## Base → Unichain, payment-first (order `0xb0f4…5ff19`)
+## Settlement — Base -> Unichain, order 0xf5d1cf...88844a
 
-| Hop | Chain | UTC | Delta from second lock |
-|---|---|---|---:|
-| PaymentLocked (first leg) | Base Sepolia | 08:56:43 | −6 s |
-| AssetLocked (second leg) | Unichain Sepolia | 08:56:49 | 0 s |
-| react() with two CallbackRequest logs | Lasna | 08:56:49 | **0 s** |
-| PaymentReleased | Base Sepolia | 08:56:50 | **+1 s** |
-| AssetReleased | Unichain Sepolia | 08:56:51 | **+2 s** |
+| Hop | Chain | UTC (epoch) | Delta from second lock |
+|---|---|---:|---:|
+| PaymentLocked (first leg) | Base Sepolia | 1796120781 | -3 s |
+| AssetLocked (second leg) | Unichain Sepolia | 1796120784 | 0 s |
+| react() with two CallbackRequests | Lasna | 1796120783 | 0 s (same second; -1 by clock skew) |
+| PaymentReleased | Base Sepolia | 1796120785 | **+1 s** |
+| AssetReleased | Unichain Sepolia | 1796120786 | **+2 s** |
 
-Both callbacks are requested in the same Lasna transaction; there is no
-commit/release round trip and no keeper in the settlement path.
+Both releases are requested in one Lasna transaction; there is no commit/release round trip and no keeper in the settlement path.
 
-## Other pairs
+## Refund path — payment-only order 0xbb35c0...acc82e0
 
-The same mechanism was proven on all six ordered chain pairs (see the proof matrix
-in [`DEPLOYMENT.md`](./DEPLOYMENT.md)). The arbiter hop is the same single `react()`
-transaction everywhere; callback delivery is one or two block timestamps after it
-on Base Sepolia, Unichain Sepolia and Ethereum Sepolia.
+| Hop | Chain | UTC (epoch) | Delta |
+|---|---|---:|---:|
+| Deadline (order terms) | Lasna | 1796122984 | 0 s |
+| Cron100 decision + refund CallbackRequest | Lasna | 1796123038 | +54 s |
+| PaymentRefunded | Base Sepolia | 1796123040 | **+56 s** |
 
-## Refund path
+No manual call was made. Cron100 fires roughly every 2 minutes (blocks divisible by 100), so the worst-case refund latency is about 2 minutes plus the short callback delay.
 
-Refunds are driven by the cron heartbeat (`Cron10` on the live tagged deployment, `Cron100`-ready code on `main`) plus the permissionless `retry()`. In the Tier-1
-timeout loops the deadline was 30 s; the refund callback landed on the payment
-chain within the next cron interval after expiry. Cron billing is paid from the
-RC's lREACT reserve, so the refund path is not instantaneous and requires funding
-maintenance (see operational notes in [`DEPLOYMENT.md`](./DEPLOYMENT.md)).
+## Why Reactive / Omni is necessary
 
-## Distribution and reliability evidence
+A legacy network with ~7 s blocks would add 7-14 s to the arbiter hop alone. On Lasna's ~1 s finality the decision lands in the same second as the second lock. For OTC/RFQ settlement that window is the market maker's inventory and price risk.
 
-The on-chain table above is one loop. The full **local** four-chain matrix on `main` (48 orders, 541 transactions, same indexer and API as production) gives a distribution across 24 settled loops and 12 timeout refunds. These are **local fork** measurements of indexer-observed wall-clock deltas from the second lock, not live testnet receipts, and they include RPC/indexer delay.
+## Cost and reliability numbers
 
-| Measured locally (24 settled loops) | p50 | p95 | worst |
-|---|---:|---:|---:|
-| Second lock → `react()` with two `CallbackRequest`s | 150 ms | 431 ms | 759 ms |
-| Second lock → first release | 291 ms | 1,674 ms | 1,701 ms |
-| Second lock → second release | 344 ms | 1,695 ms | 1,722 ms |
-
-Refund path (12 expired payment-only loops), `REFUND_REQUESTED` → `PaymentRefunded`: p50 53 ms, p95 96 ms, worst 1,507 ms. The worst case is one slow RPC/indexer delivery, not a contract delay. Raw evidence: `scripts/local-e2e/.local-flow-report.json` and the internal findings in [`internal/LOCAL-E2E-FINDINGS.md`](./internal/LOCAL-E2E-FINDINGS.md).
-
-**Live loop count.** [DEPLOYMENT.md](DEPLOYMENT.md) records 8 fully proven settlement bundles plus timeout/refund loops; the hosted API currently lists 41 orders (9 open, 20 awaitingLock, 12 settling). Historical rows that predate the current indexer fixes can still project `settling`; the on-chain trails are complete.
-
-## Cost of the heartbeat and a settlement
-
-The RC pays for every delivered log from its lREACT reserve at `0x8888…8888`; `debt > 0` pauses delivery until a top-up.
-
-| Item | Measurement / estimate |
-|---|---|
-| One settlement loop | 4 metered `react()` deliveries — two lock logs and two terminal logs — plus cron ticks during the window; the two releases are requested in one of those deliveries. Per-loop lREACT was not isolated from idle cron burn. |
-| Idle cron (live tag, `Cron10` ~10 s) | ~5.016 lREACT burned in ~1.8 h with no orders → **~2.8 lREACT/hour ≈ 67 lREACT/day**, ~0.0078 lREACT per tick (~8,640 ticks/day) |
-| Idle cron after the prepared `Cron100` cutover (~2 min) | ~6.7 lREACT/day (same subscriptions, 10× fewer ticks); **not deployed** |
-| Escrow gas | Native ETH on each origin chain (~0.02 ETH per escrow in the recorded setup) |
-
-On testnets these are faucet tokens, so the real recurring cost is the small Fly API machine. See [PLATFORM.md](PLATFORM.md) for the funding and alerting runbook.
-
-## Why this needs Omni / Reactive
-
-On the legacy Reactive network (~7 s blocks, ~7 s finality), the arbiter hop alone
-would add 7–14 s to each loop, versus the measured 0 s here. For OTC/RFQ settlement
-that window is exactly the inventory and price risk a market maker carries.
+- Subscriptions remain 19 (18 event + one cron), but switching from Cron10 (~10 s) to Cron100 (~2 min) drops idle burn from roughly 67 lREACT/day to about 6-7 lREACT/day.
+- RC reserves are prepaid at about 200 lREACT; debt is 0 while delivery is healthy. When debt is positive, Reactive stops delivering events until a top-up.
+- Escrow gas: about 0.02 ETH per escrow on Base/Sepolia and 0.005 on Unichain.
+- Live loops so far on the new deployment: one full settlement and one timeout refund. The earlier four-chain local matrix measured 24 settled loops with p50 react 150 ms, p95 431 ms, worst 759 ms; second-release p50 344 ms, p95 1,695 ms, worst 1,722 ms (local wall-clock including indexer delay, not live receipts).
 
 ## Caveats
 
-- Testnet numbers with purpose-built ERC-20s, not mainnet liquidity.
-- EVM block timestamps have 1-second resolution; wall-clock observer numbers
-  include network and observer delay.
-- The single RC has 19 subscriptions, so cron burn is materially higher than in
-  the old 7-subscription instances. Keep the RC funded; when `debt > 0`, Reactive
-  stops delivering events until a top-up.
+- Testnet tokens with public mint, not mainnet liquidity.
+- 1-second block timestamps and cross-chain clock skew; wall-clock observer numbers include network and indexer delay.
+- The public indexer on Lasna uses HTTP gap fill when WSS is unavailable, so callbackRequest stages can be indexed after the destination releases; on-chain timestamps above are authoritative.
