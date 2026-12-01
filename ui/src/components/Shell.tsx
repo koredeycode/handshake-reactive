@@ -591,8 +591,9 @@ function NotificationDetails({ item }: { item: RealtimeNotification }) {
   const assetChain = chainKeyFromId(detail.assetChainId ?? 0) ?? 'unichain'
   const pay = deriveTokenDisplay(payChain, detail.paymentToken, registry)
   const asset = deriveTokenDisplay(assetChain, detail.assetToken, registry)
-  const payAmount = formatAmount(BigInt(detail.paymentAmount ?? 0), pay.decimals, pay.symbol)
-  const assetAmount = formatAmount(BigInt(detail.assetAmount ?? 0), asset.decimals, asset.symbol)
+  // formatAmount appends the symbol itself; the sentences below add it again.
+  const payAmount = formatAmount(BigInt(detail.paymentAmount ?? 0), pay.decimals)
+  const assetAmount = formatAmount(BigInt(detail.assetAmount ?? 0), asset.decimals)
   let text = item.body
   if (item.kind === 'counterparty_locked') {
     text = /payment/i.test(item.title)
