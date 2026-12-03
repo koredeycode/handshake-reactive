@@ -17,12 +17,12 @@ CID[base]=84532;        RPC[base]=https://sepolia.base.org;                 GAS[
 PESC[base]=0x60caEfD0027ce7440188109a73C9852145D551E7
 AESC[base]=0x7D5C695d8f95B71F8f03AbB7Ec8a6c788e10AF0f
 TUSD[base]=0x6d1Da6e00066f4b3A16Fec64010478165BAb34E6
-TASSET[base]=0x1B07c8fc7FE5984a68b206152cC7d3352deD0f19
+TASSET[base]=0x5802587852C915ce1DBeA8064cfc1eF90C14578c
 
 CID[unichain]=1301;     RPC[unichain]=https://sepolia.unichain.org;        GAS[unichain]=0.1gwei
 PESC[unichain]=0x7d85bC6F0D5F36f2D432005B85bEbcfb652Cef07
 AESC[unichain]=0xD62E88d0c025f37a90469f93fe8a84c8C092fB1f
-TUSD[unichain]=0xf11f3c9d39cbbd2e12ee3e548b08b9b5bb00dddc
+TUSD[unichain]=0x5802587852C915ce1DBeA8064cfc1eF90C14578c
 TASSET[unichain]=0x6d1Da6e00066f4b3A16Fec64010478165BAb34E6
 
 CID[sepolia]=11155111;  RPC[sepolia]=${SEPOLIA_RPC};                       GAS[sepolia]=5gwei

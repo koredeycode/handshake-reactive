@@ -113,7 +113,9 @@ export default function FaucetPage() {
   const mintDecimals = onChainDecimals ?? token?.decimals
 
   const wrongChain = isConnected && connectedChainId !== CHAIN_IDS[chain]
-  const mintable = !!token?.verified && !token.placeholder
+  // Curated USDC is issued by Circle, not by us: never offer a mint button for it.
+  const externalFaucet = token?.externalFaucetUrl
+  const mintable = !!token?.verified && !token.placeholder && !externalFaucet
   let parsed: bigint | null = null
   if (token) {
     try {
@@ -154,7 +156,7 @@ export default function FaucetPage() {
       <div>
         <h1 className="text-xl font-medium text-ink-900">Faucet</h1>
         <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-500">
-          Mint our test tokens on the chain you select. Each token is local to its chain. Other tokens show a balance but are not mintable here.
+          Mint our test tokens on the chain you select. Each token is local to its chain. Circle's testnet USDC is listed for balances and trades but is claimed from the Circle faucet, not minted here.
         </p>
       </div>
 
@@ -248,9 +250,19 @@ export default function FaucetPage() {
 
           {token && !mintable && (
             <p className="mt-3 rounded-xl border border-warn/25 bg-warn-soft px-3 py-2 text-[11px] text-warn">
-              {token.placeholder
-                ? 'Deployment pending — fill the Sepolia token addresses from the deploy manifest (SEPOLIA_TOKEN_ADDRESSES / VITE_SEPOLIA_*).'
-                : `${token.symbol} is not mintable here. It is a custom token with a ${UNVERIFIED_LABEL.toLowerCase()} contract; its balance is read from chain.`}
+              {externalFaucet ? (
+                <>
+                  {token.symbol} is issued by Circle, not by this app. Claim it from the{' '}
+                  <ExternalLink href={externalFaucet} className="inline-flex min-h-8 items-center underline">
+                    Circle testnet faucet
+                  </ExternalLink>{' '}
+                  (20 {token.symbol} per network every 2 hours); your balance is read from chain.
+                </>
+              ) : token.placeholder ? (
+                'Deployment pending — fill the Sepolia token addresses from the deploy manifest (SEPOLIA_TOKEN_ADDRESSES / VITE_SEPOLIA_*).'
+              ) : (
+                `${token.symbol} is not mintable here. It is a custom token with a ${UNVERIFIED_LABEL.toLowerCase()} contract; its balance is read from chain.`
+              )}
             </p>
           )}
 
