@@ -5,7 +5,7 @@ Tagline: Cross-chain OTC settlement: both legs release within 2s of the second l
 Track: Every Second Counts (Reactive Omni Buildathon)
 Repository: https://github.com/koredeycode/handshake-reactive
 Live app: https://handshake-reactive.vercel.app
-Demo video: recording pending; shot list in docs/DEMO-SCRIPT.md (add playable URL here)
+Demo video: recording pending (add playable URL here)
 BUIDL page: add the public DoraHacks URL here
 Deadline: 2026-12-05 20:00 UTC
 
