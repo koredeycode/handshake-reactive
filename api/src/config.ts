@@ -31,6 +31,12 @@ const envSchema = z.object({
   NOTIFICATION_COOLDOWN_MS: z.coerce.number().int().positive().default(300_000),
   ALERT_DEDUPE_MS: z.coerce.number().int().positive().default(600_000),
   /**
+   * HTTP gap-fill cadence for Reactive Lasna, which has no working WSS
+   * subscription. One tick costs one eth_blockNumber + one eth_getLogs in
+   * steady state; backfill()'s in-flight guard prevents overlap.
+   */
+  LASNA_RECONCILE_MS: z.coerce.number().int().positive().default(15_000),
+  /**
    * "No recent on-chain events" is expected on an idle testnet (no live order
    * flow), so the stale-event email is a separate, switchable alert. Disable
    * just this one on the live deployment; WebSocket failures, API 5xx, DB

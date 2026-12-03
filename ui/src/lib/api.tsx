@@ -392,6 +392,7 @@ export interface SseWalletBalance extends SseMeta {
 }
 
 export type NotificationKind =
+  | 'order_created'
   | 'counterparty_locked'
   | 'settled'
   | 'refunded'
@@ -424,6 +425,7 @@ export interface SseResync extends SseMeta {
 
 /** The backend whitelist for in-app toasts. Raw order/lock events never toast. */
 export const TOAST_NOTIFICATION_KINDS = new Set<NotificationKind>([
+  'order_created',
   'counterparty_locked',
   'settled',
   'refunded',

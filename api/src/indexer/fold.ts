@@ -340,6 +340,13 @@ export function foldEvent(previous: FoldOrderState, event: DecodedEvent, at = ne
         }
         state.status = deriveStatus(state);
       }
+      // Named-seller orders notify only that seller, once. The orderEvents
+      // unique constraint prevents a CREATED log being folded twice, and
+      // notify() drops the zero address so open orders stay silent.
+      if (stage === 'CREATED') {
+        notify(notifications, state.seller, orderId, 'order_created',
+          'New trade for you', 'A buyer created an order naming you as the seller. Lock the asset leg to settle.');
+      }
       // Build the SSE draft AFTER the stage switch: a decision stage publishes
       // the reason it just established, not the previous state's reason.
       drafts.push({

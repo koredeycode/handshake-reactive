@@ -607,6 +607,8 @@ function NotificationDetails({ item }: { item: RealtimeNotification }) {
       : payAmount + ' ' + pay.symbol + ' returned on ' + CHAIN_LABELS[payChain] + '.'
   } else if (item.kind === 'deadline_soon') {
     text = payAmount + ' ' + pay.symbol + ' locked on ' + CHAIN_LABELS[payChain] + ' - deadline approaching.'
+  } else if (item.kind === 'order_created') {
+    text = payAmount + ' ' + pay.symbol + ' offered on ' + CHAIN_LABELS[payChain] + ' / ' + assetAmount + ' ' + asset.symbol + ' requested on ' + CHAIN_LABELS[assetChain] + '.'
   }
   return <>{text}</>
 }

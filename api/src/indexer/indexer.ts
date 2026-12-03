@@ -337,14 +337,18 @@ export async function startIndexer(): Promise<void> {
       });
     }).catch(() => undefined);
   }
-  // Stagger chains and add jitter so four reconciles never hit the DB at once.
-  // Lasna has no working WSS subscription, so it reconciles every minute.
+  // Stagger the EVM chains so reconciles never hit the DB at once. Lasna has
+  // no working WSS subscription, so it polls much more often (configurable).
   CHAIN_CONFIGS.forEach((chain, index) => scheduleReconcile(chain, index));
 }
 
 function scheduleReconcile(chain: ChainConfig, index: number): void {
-  const intervalMs = chain.chainId === 5318007 ? 60_000 : 5 * 60_000;
-  const delay = intervalMs + index * 15_000 + Math.floor(Math.random() * 15_000);
+  const isLasna = chain.chainId === 5318007;
+  const intervalMs = isLasna ? env.LASNA_RECONCILE_MS : 5 * 60_000;
+  // Lasna needs only a small jitter; the EVM chains keep the 15s stagger.
+  const delay = intervalMs + (isLasna
+    ? Math.floor(Math.random() * 3_000)
+    : index * 15_000 + Math.floor(Math.random() * 15_000));
   const timer = setTimeout(() => {
     reconcileTimers.delete(chain.chainId);
     if (stopping) return;
