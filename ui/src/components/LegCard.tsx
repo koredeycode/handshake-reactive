@@ -1,11 +1,12 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAccount, usePublicClient, useWriteContract } from 'wagmi'
 import type { Address, Hex } from 'viem'
 import { CHAIN_IDS, CHAIN_LABELS, addressUrl } from '../lib/chains'
 import { assetEscrowAbi, erc20Abi, paymentEscrowAbi } from '../lib/contracts'
 import { formatAmount, formatDeadline, isZeroAddress, sameAddress, truncate, ZERO_ADDRESS } from '../lib/format'
 import { logClient } from '../lib/logs'
-import { useAllowance, useErc20Balance, type LegKind } from '../lib/queries'
+import { allowanceKey, useAllowance, useErc20Balance, type LegKind } from '../lib/queries'
 import { displayRefundReason, isOpenOrder, refundEvidence, refundReasonKey } from '../lib/status'
 import { computeTermsHash } from '../lib/terms'
 import { txErrorMessage, txToast } from '../lib/toasts'
@@ -43,6 +44,7 @@ export default function LegCard({
   refundDepositor?: string | null
 }) {
   const { address } = useAccount()
+  const queryClient = useQueryClient()
   const { writeContractAsync, isPending } = useWriteContract()
   const [error, setError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<'approve' | 'lock' | null>(null)
@@ -110,14 +112,14 @@ export default function LegCard({
   }
 
   function approve() {
-    return write(`Approve ${symbol}`, () => writeContractAsync(approveArgs))
+    return write(`Approve ${symbol}`, () => writeContractAsync(approveArgs), amount)
   }
 
   function lock() {
     return write(lockLabel, () => writeContractAsync(lockArgs))
   }
 
-  async function write(label: string, fn: () => Promise<Hex>) {
+  async function write(label: string, fn: () => Promise<Hex>, approvedAmount?: bigint) {
     setError(null)
     let hash: Hex | undefined
     try {
@@ -125,7 +127,25 @@ export default function LegCard({
       txToast(label, hash, chainKey, 'pending')
       await client?.waitForTransactionReceipt({ hash })
       txToast(label, hash, chainKey, 'confirmed')
-      void allowance.refetch()
+      if (approvedAmount !== undefined) {
+        // Flip the button to Lock immediately. A public RPC can answer the
+        // refetch with the pre-approve block, and a cached 0 used to keep the
+        // card on "Approve" until a manual page reload.
+        queryClient.setQueryData<bigint | null>(
+          allowanceKey(chainKey, venue.token, escrow, address),
+          (old) => (old !== null && old !== undefined && old > approvedAmount ? old : approvedAmount),
+        )
+        // Reconcile with chain; retry a node that is a block behind.
+        void (async () => {
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const result = await allowance.refetch()
+            if (result.data !== null && result.data !== undefined && result.data >= approvedAmount) break
+            await new Promise((resolve) => window.setTimeout(() => resolve(null), 1_000))
+          }
+        })()
+      } else {
+        void allowance.refetch()
+      }
       refresh()
     } catch (error) {
       setError(txErrorMessage(error, chainKey))
