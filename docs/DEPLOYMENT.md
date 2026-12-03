@@ -28,6 +28,18 @@ On-chain checks: subscriptionCount = 19 (18 event + Cron100), three venues regis
 
 Setup transactions: RC deploy 0x4ced903e9912c7d8862723b7da6541e0b60f3b36d32225120d1915ad36f85c0b; venue registration txs 0x4373fcb341346737af12c9049ece667b69d6695ca442930a13946b941464f3a7 (Base + Cron100), 0x395dfa2806034bf0b107edfade952719e6d7b552890be80035b0a48ca989225b (Unichain), 0x4a936e61bdcd558025e372c5f3e7a0923935877f7a383a9a05eb67d9686fcb81 (Sepolia).
 
+## Test USDC — Circle faucet (catalog-only, 2026-12-03)
+
+The three deployed test tokens per chain are ours and mintable from the app's Faucet page. Circle's testnet USDC is also listed in the curated catalog (verified, 6 decimals) so it appears automatically in the trade ticket and balance views. It is **not** mintable by Handshake: claim it from the public [Circle testnet faucet](https://faucet.circle.com/) (20 USDC per address, per network, every 2 hours; no account required). Addresses are from [Circle's published contract list](https://developers.circle.com/stablecoins/usdc-contract-addresses) and were verified on-chain (`symbol() == "USDC"`, `decimals() == 6`).
+
+| Chain | Circle testnet USDC |
+|---|---|
+| Base Sepolia (84532) | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| Unichain Sepolia (1301) | `0x31d0220469e10c4E71834a79b1f276d740d3768F` |
+| Ethereum Sepolia (11155111) | `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` |
+
+The catalog is the canonical token list in `ui/src/lib/tokens.json` (mirrored to `ui/public/tokens.json`) and `api/src/contracts.ts`. Note the two reused addresses: `0x6d1Da6e0…34E6` is tUSD on Base but tASSET on Unichain, and `0x58025878…c78c` is tASSET on Base but tUSD on Unichain. USDC is catalog-only, so it is deliberately excluded from the indexer log filter (the public faucet emits high-volume Transfer logs); balances are served by `/wallet/:address/balances`.
+
 ## Proof bundle — settlement (Base -> Unichain, 5/5)
 
 Order 0xf5d1cf7580d9e0408f1bf3896ffc52dad6319a24b761164ff6c706755c88844a, terms hash 0x037bd8ea184db092e70aee9f4a9123d7307557368c8676eb63ae17a8f19e4a8a, 2 tUSD -> 0.02 tASSET.

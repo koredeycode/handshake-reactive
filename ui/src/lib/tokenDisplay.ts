@@ -24,6 +24,11 @@ export interface TokenDisplayEntry {
   verified: boolean
   /** Sepolia test-token addresses awaiting the deploy manifest. */
   placeholder?: boolean
+  /**
+   * Tokens we list but cannot mint (e.g. Circle's testnet USDC). The Faucet
+   * page links to the issuer's faucet instead of offering a mint button.
+   */
+  externalFaucetUrl?: string
 }
 
 export type TokenRegistry = Record<TradingChainKey, Record<string, TokenDisplayEntry>>
