@@ -94,6 +94,16 @@ export function useAllOrders(): OrdersResult<AggregatedOrderRow> {
   return { ...orders, data: orders.data ? rows : undefined }
 }
 
+/** Stable key so a successful approve can optimistically update the cache. */
+export function allowanceKey(
+  chain: ChainKey,
+  token: string | null | undefined,
+  spender: string | null | undefined,
+  owner?: string | null,
+) {
+  return ['allowance', chain, configuredAddress(token), configuredAddress(spender), owner] as const
+}
+
 /**
  * Allowance is deliberately still a fresh on-chain read: the backend holds no
  * keys and approve/lock must never be prepared against a cached number.
@@ -103,9 +113,10 @@ export function useAllowance(chain: ChainKey, token: string | null | undefined, 
   const target = configuredAddress(spender)
   const client = usePublicClient({ chainId: CHAIN_IDS[chain] })
   return useQuery({
-    queryKey: ['allowance', chain, address, target, owner],
+    queryKey: allowanceKey(chain, token, spender, owner),
     enabled: !!client && !!address && !!target && !!owner,
-    staleTime: 60_000,
+    // A cached 0 must not survive a successful approve for a full minute.
+    staleTime: 0,
     refetchInterval: false,
     queryFn: async (): Promise<bigint | null> => {
       try {

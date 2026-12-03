@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { toast } from 'sonner'
-import { Bell } from 'lucide-react'
+import { ArrowUpRight, Bell } from 'lucide-react'
 import { CHAIN_LABELS, EXPLORER_NAMES, txUrl, type ChainKey } from './chains'
 import { normalizeOrderId } from './format'
 
@@ -14,7 +14,7 @@ function explorerLink(chain: ChainKey, hash: Hex): ReactNode {
   if (!url) return null
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" className="toast-explorer-link">
-      View on {EXPLORER_NAMES[chain]} ↗
+      View on {EXPLORER_NAMES[chain]} <ArrowUpRight className='inline h-3 w-3 align-baseline' aria-hidden />
     </a>
   )
 }
