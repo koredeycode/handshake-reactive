@@ -64,6 +64,10 @@ curated-token catalogues (idempotent) and prunes expired rows (outbox 7 d, event
   `(wallet, orderId, kind)` with a 5-minute cooldown. **No user email is ever
   stored or sent.** Resend is used only for operator error alerts, and only
   when `RESEND_API_KEY` + `OPERATOR_ALERT_EMAIL` are set (otherwise log-only).
+- `ALERT_STALE_EVENTS` (default `true`) gates only the `indexer_stale` email.
+  An idle testnet produces no business events for days while the indexer keeps
+  polling via HTTP gap fill, so the live deployment sets it to `false` in
+  `api/fly.toml`; WebSocket-failure, 5xx, DB, outbox and keeper alerts remain.
 
 ## Indexer architecture
 

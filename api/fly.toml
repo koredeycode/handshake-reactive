@@ -21,6 +21,9 @@ primary_region = 'iad'
   PORT = '8080'
   LOG_LEVEL = 'info'
   NODE_OPTIONS = '--max-old-space-size=192'
+  # Testnets go quiet between demo runs; "no recent events" is not a failure.
+  # Silences the indexer_stale email only — all other operator alerts stay on.
+  ALERT_STALE_EVENTS = 'false'
 
 [http_service]
   internal_port = 8080

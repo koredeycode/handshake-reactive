@@ -30,6 +30,13 @@ const envSchema = z.object({
   WALLET_CACHE_TTL_MS: z.coerce.number().int().positive().default(15_000),
   NOTIFICATION_COOLDOWN_MS: z.coerce.number().int().positive().default(300_000),
   ALERT_DEDUPE_MS: z.coerce.number().int().positive().default(600_000),
+  /**
+   * "No recent on-chain events" is expected on an idle testnet (no live order
+   * flow), so the stale-event email is a separate, switchable alert. Disable
+   * just this one on the live deployment; WebSocket failures, API 5xx, DB
+   * failures and outbox/keeper alerts are unaffected.
+   */
+  ALERT_STALE_EVENTS: z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
 
   /** Optional per-chain starting block for a fresh indexer_state row. */
   START_BLOCK_5318007: z.coerce.number().int().nonnegative().optional(),
