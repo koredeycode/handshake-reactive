@@ -330,7 +330,10 @@ export function startAlertMonitor(): void {
   const tick = async () => {
     try {
       const age = indexerStats.maxLastEventAgeMs();
-      if (age > env.STALE_EVENT_MS) await alertStaleEvents(age);
+      // Idle testnets have no business events for days; the indexer is still
+      // healthy (gap fill polls every minute). Only email on staleness when the
+      // operator explicitly opts in, otherwise this is ~140 false alarms/day.
+      if (env.ALERT_STALE_EVENTS && age > env.STALE_EVENT_MS) await alertStaleEvents(age);
       await pollKeeperState();
     } catch (error) {
       log.error({ err: error }, 'alert monitor tick failed');
