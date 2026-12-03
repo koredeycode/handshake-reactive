@@ -45,7 +45,8 @@ transactions and settlement proof for the contracts live in
   subscription per chain** (an address set plus an OR of topic0s), not one
   subscription per event type. On reconnect/startup it fills gaps with bounded
   HTTP `eth_getLogs` (Base 200, Unichain 1,000, Sepolia 500, Lasna 30,000 blocks,
-  halving on range errors) and a 5-minute reconcile loop.
+  halving on range errors) and a reconcile loop (5 min on the EVM chains,
+  15 s on Lasna, configurable via `LASNA_RECONCILE_MS`).
 - Event inserts, order/leg folding and outbox rows commit in **one transaction**;
   the typed in-process bus (`api/src/lib/bus.ts`) publishes only after commit.
   Reorged logs are marked removed and affected orders are rebuilt from surviving
@@ -106,7 +107,7 @@ npm run build --prefix api                                  # refresh dist/ for 
 The UI dev server uses the API default `http://localhost:8080` when
 `VITE_API_URL` is unset; in Vercel it is set to the Fly URL. Expect the Lasna
 WSS subscription to fail locally and on Fly — its events arrive through the
-5-minute HTTP gap-fill. A missing `RESEND_API_KEY` locally logs
+HTTP gap-fill (5 min on the EVM chains, 15 s on Lasna). A missing `RESEND_API_KEY` locally logs
 `operator alert (Resend not configured)` instead of sending email; on Fly it is
 set, so verify `ALERT_FROM_EMAIL` is a verified Resend sender before deploying.
 
@@ -211,7 +212,7 @@ canonical alias is still **manual (option 3)** after each production deploy — 
 `stopIndexer()` now sets a stopping flag, unsubscribes, and awaits all tracked
 gap-fill tasks **before** `closeDb()`. A failed log inside a gap fill is logged
 with `txHash` and the block cursor stops at the last successfully processed log,
-so the 5-minute reconcile replays it instead of silently skipping it. Resend
+so the next reconcile replays it instead of silently skipping it. Resend
 API `{ error }` responses are treated as failures (retry + `status: 'failed'`),
 so `alert_email_total{status="sent",kind="..."}` only counts accepted sends
 (the metric also carries a `kind` label).

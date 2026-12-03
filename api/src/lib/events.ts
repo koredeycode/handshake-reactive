@@ -168,6 +168,7 @@ export const ssePayloadSchemas = {
     wallet: address,
     orderId: hex32,
     kind: z.enum([
+      'order_created',
       'counterparty_locked',
       'settled',
       'refunded',
@@ -235,6 +236,7 @@ export function serializeSseRow(row: OutboxRowLike): { type: SseEventType; data:
 
 /** Per-plan notification whitelist — all other derived events are UI state only. */
 export const NOTIFICATION_KINDS = [
+  'order_created',
   'counterparty_locked',
   'settled',
   'refunded',

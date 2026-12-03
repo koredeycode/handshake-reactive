@@ -59,8 +59,9 @@ curated-token catalogues (idempotent) and prunes expired rows (outbox 7 d, event
   closes the connection so the client can invalidate REST queries.
 - `?wallet=` is a filter, not authentication. Public order events go to all
   streams; `notification` and `wallet.balance` only to a matching wallet.
-- Notifications are wallet-scoped, whitelisted to `counterparty_locked`,
-  `settled`, `refunded`, `deadline_soon`, `retry_failed`, deduped by
+- Notifications are wallet-scoped, whitelisted to `order_created`,
+  `counterparty_locked`, `settled`, `refunded`, `deadline_soon`, `retry_failed`,
+  deduped by
   `(wallet, orderId, kind)` with a 5-minute cooldown. **No user email is ever
   stored or sent.** Resend is used only for operator error alerts, and only
   when `RESEND_API_KEY` + `OPERATOR_ALERT_EMAIL` are set (otherwise log-only).
@@ -89,7 +90,8 @@ curated-token catalogues (idempotent) and prunes expired rows (outbox 7 d, event
 - Idempotent upsert on `(chain_id, tx_hash, log_index)`. On reconnect/startup,
   bounded HTTP `eth_getLogs` gap fill uses the proven caps: Base 200,
   Unichain 1000, Sepolia 500, Lasna 30 000 blocks, with 429 backoff and halving
-  on range errors. A 5-minute reconcile loop covers silent gaps.
+  on range errors. A reconcile loop covers silent gaps (5 min on the EVM chains,
+  `LASNA_RECONCILE_MS` = 15 s on Lasna).
 - `fold.ts` is a pure state machine mirroring the RC: nonce guards stale
   replays, `settleRequested` dominates refund, race-mode asset legs are keyed
   by seller with one winner, terminal `settled`/`refunded` states are derived
@@ -219,4 +221,4 @@ deploys and canonical alias re-pointing remain manual (option 3, see
 
 Shutdown drains in-flight gap fills before the DB pool closes, and a failed log
 during gap fill leaves the block cursor at the last successful log for the
-5-minute reconcile to retry (see `docs/PLATFORM.md`).
+next reconcile to retry (see `docs/PLATFORM.md`).

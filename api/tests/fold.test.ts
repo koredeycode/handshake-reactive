@@ -458,3 +458,14 @@ test('replay: fresh terminal refunds stay single-frame across later events', () 
     assert.ok(notes.length <= 2, `${label}: at most one buyer and one seller notification`);
   }
 });
+
+test('order_created: named seller is notified once, open orders stay silent', () => {
+  const named = { ...emptyOrderState(ORDER), seller: SELLER_A };
+  const namedResult = foldEvent(named, stage('CREATED', 0));
+  const notes = namedResult.notifications.filter((n) => n.kind === 'order_created');
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].wallet, SELLER_A.toLowerCase());
+  assert.equal(notes[0].orderId, ORDER);
+  const open = foldEvent({ ...emptyOrderState(ORDER), seller: ZERO }, stage('CREATED', 0));
+  assert.equal(open.notifications.filter((n) => n.kind === 'order_created').length, 0);
+});
