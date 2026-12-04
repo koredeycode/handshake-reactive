@@ -2,7 +2,7 @@
 
 **Cross-chain OTC settlement: both legs release within 2s of the second lock, decided by one reactive tx on Lasna.**
 
-🔗 [Live app](https://handshake-reactive.vercel.app) · [Demo video](https://youtu.be/880S50HVJfg) · [Deployment, addresses & proofs](docs/DEPLOYMENT.md) · [Submission text / BUIDL link](docs/SUBMISSION.md)
+🔗 [Live app](https://handshake-reactive.vercel.app) · [Demo video](https://youtu.be/880S50HVJfg) · [Deployment, addresses & proofs](docs/DEPLOYMENT.md) · [DoraHacks BUIDL](https://dorahacks.io/build/53170) · [Submission text](docs/SUBMISSION.md)
 
 [![ci](https://github.com/koredeycode/handshake-reactive/actions/workflows/ci.yml/badge.svg)](https://github.com/koredeycode/handshake-reactive/actions/workflows/ci.yml)
 
