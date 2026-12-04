@@ -6,7 +6,7 @@ Track: Every Second Counts (Reactive Omni Buildathon)
 Repository: https://github.com/koredeycode/handshake-reactive
 Live app: https://handshake-reactive.vercel.app
 Demo video: https://youtu.be/880S50HVJfg
-BUIDL page: add the public DoraHacks URL here
+BUIDL page: https://dorahacks.io/build/53170
 Deadline: 2026-12-05 20:00 UTC
 
 ## Deployed addresses (main commit bbc1540e, 2026-12-01)
