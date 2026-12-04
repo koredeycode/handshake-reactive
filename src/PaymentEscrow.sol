@@ -53,9 +53,9 @@ contract PaymentEscrow is AbstractCallback, ReentrancyGuard, Ownable {
     );
     event PaymentReleased(bytes32 indexed orderId, address indexed recipient, uint256 amount, uint64 nonce);
     event PaymentRefunded(bytes32 indexed orderId, address indexed depositor, uint256 amount, uint64 nonce);
-    /// @notice Emitted by rescueToken(); FUTURE-ONLY, post-Cron100-redeploy only.
+    /// @notice Emitted by rescueToken().
     event TokenRescued(address indexed token, address indexed to, uint256 amount);
-    /// @notice Emitted by rescueNative(); FUTURE-ONLY, post-Cron100-redeploy only.
+    /// @notice Emitted by rescueNative().
     event EscrowNativeRescued(address indexed to, uint256 amount);
 
     error WrongToken();
@@ -222,7 +222,6 @@ contract PaymentEscrow is AbstractCallback, ReentrancyGuard, Ownable {
     /// @notice Rescue ERC-20s not attributable to a LOCKED leg (mistaken transfers,
     ///         unused tokens, dust). Expiry never makes a locked leg rescuable — only
     ///         the pinned RC callback may refund it, or RC bookkeeping would diverge.
-    /// @dev FUTURE-ONLY: post-Cron100-redeploy only — not part of the live deployment.
     function rescueToken(address token, address to, uint256 amount) external onlyOwner nonReentrant {
         if (token == address(0) || to == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
@@ -238,7 +237,6 @@ contract PaymentEscrow is AbstractCallback, ReentrancyGuard, Ownable {
     }
 
     /// @notice Rescue native lREACT held by this escrow; no leg holds native funds.
-    /// @dev FUTURE-ONLY: post-Cron100-redeploy only — not part of the live deployment.
     function rescueNative(address payable to, uint256 amount) external onlyOwner nonReentrant {
         if (to == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
