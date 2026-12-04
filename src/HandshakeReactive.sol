@@ -129,7 +129,7 @@ contract HandshakeReactive is AbstractReactive, Ownable, ReentrancyGuard {
     event OrderStateChanged(bytes32 indexed orderId, string stage, uint64 nonce);
     event VenueRegistered(uint256 indexed chainId, address paymentEscrow, address assetEscrow);
     event VenueUnregistered(uint256 indexed chainId, address paymentEscrow, address assetEscrow);
-    /// @notice Emitted by rescueNative(); FUTURE-ONLY, post-Cron100-redeploy only.
+    /// @notice Emitted by rescueNative().
     event NativeRescued(address indexed to, uint256 amount, uint256 debtAtCall);
     /// @notice Emitted when closed ids are removed from the sweep/prune index by pruneClosedOrders().
     event OrdersPruned(uint256 count, uint256 remaining);
@@ -297,7 +297,6 @@ contract HandshakeReactive is AbstractReactive, Ownable, ReentrancyGuard {
     /// @notice Rescue lREACT sent directly to this RC address. Only the RC's own
     ///         balance is touched; system `reserves` are prepaid credit and are not
     ///         withdrawable through the pinned system-contract ABI.
-    /// @dev FUTURE-ONLY: post-Cron100-redeploy only — not part of the live deployment.
     ///      A positive system debt or a balance that would fall below the fee floor
     ///      blocks the rescue so subscriptions keep running.
     function rescueNative(address payable to, uint256 amount) external onlyOwner nonReentrant {
@@ -388,7 +387,6 @@ contract HandshakeReactive is AbstractReactive, Ownable, ReentrancyGuard {
     /// @notice Permissionless expiry for a stranded order: retry() only re-requests an
     ///         existing refund decision and _sweep() requires an open leg, so an expired
     ///         order with no decision and no seen legs would otherwise stay stuck.
-    /// @dev FUTURE-ONLY: post-Cron100-redeploy only — not part of the live deployment.
     ///      A settlement decision is final; cooldown and idempotence bound spam.
     function expire(bytes32 orderId_) external {
         Order storage o = orders[orderId_];
