@@ -1,6 +1,6 @@
 # Handshake — markets and venues
 
-Status: **current as of 2026-11-27**. The live system is **one reactive contract**
+Status: **current as of 2026-12-01 (Cron100 deployment `bbc1540e`)**. The live system is **one reactive contract**
 on Reactive Lasna with **one on-chain venue registry**, not one contract per
 market. [`DEPLOYMENT.md`](./DEPLOYMENT.md) is authoritative for addresses,
 transaction hashes and proof; this document explains how markets are represented.
@@ -14,8 +14,9 @@ transaction hashes and proof; this document explains how markets are represented
 - Registered chains: `84532` (Base Sepolia), `1301` (Unichain Sepolia),
   `11155111` (Ethereum Sepolia). All three are active.
 - **19 subscriptions** = the six escrow topics below on **each** of the three
-  chains (18) + one cron heartbeat on Lasna (`Cron10` on the live tag; `main` is
-  `Cron100`-ready). `subscriptionCount()` and
+  chains (18) + one `Cron100` heartbeat on Lasna (the live `bbc1540e` deployment;
+  the legacy 10-second heartbeat belonged only to the retired `live-2026-11-27`
+  tag). `subscriptionCount()` and
   preflight's `MIN_ACTIVE_SUBSCRIPTIONS` use 19.
 - **6 token-agnostic escrows** (a payment and an asset escrow per chain) support
   **24 directed routes**. A route is selected by direction and token pair in the
@@ -33,7 +34,9 @@ transaction hashes and proof; this document explains how markets are represented
 ### The 18 event subscriptions + cron
 
 Each of these six escrow events is subscribed **per registered chain** (slots
-1–18). `Cron10(uint256)` is the nineteenth subscription on the live tag (`Cron100` on the prepared contract), from the legacy system contract
+1–18). `Cron100(uint256)` is the nineteenth subscription on the live `bbc1540e`
+deployment; the legacy 10-second heartbeat belonged only to the retired
+`live-2026-11-27` tag. It comes from the legacy system contract
 `0x0000000000000000000000000000000000fffFfF` on Lasna and drives the bounded
 refund sweep (8 orders/tick, 30 s cooldown).
 

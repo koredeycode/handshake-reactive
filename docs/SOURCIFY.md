@@ -2,6 +2,8 @@
 
 The verified source is main commit bbc1540e (the Cron100 live cutover), not the retired tag live-2026-11-27. All 7 newly deployed contracts are exact matches (creation and runtime); the six reused test tokens remain verified at their existing addresses.
 
+Only the source at `bbc1540e` is verified on-chain. Later comment-only cleanups on `main` do not change the deployed bytecode or these exact matches, and imply no redeploy.
+
 Submitted with forge 1.10.0 (kept at personal/forge110/forge, gitignored), solc 0.8.30 / via_ir / optimizer 200 / EVM prague from foundry.toml, using --verifier sourcify --skip-is-verified-check. Escrow constructor args were ABI-encoded as (callbackProxy, reactiveSender).
 
 Lookup: https://sourcify.dev/server/v2/contract/<chainId>/<address>

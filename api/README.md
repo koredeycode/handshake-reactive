@@ -79,14 +79,15 @@ curated-token catalogues (idempotent) and prunes expired rows (outbox 7 d, event
 - Decodes `PaymentLocked`, `AssetLocked`, `PaymentReleased`, `PaymentRefunded`,
   `AssetReleased`, `AssetRefunded`, RC `OrderStateChanged`, system-contract
   `CallbackRequest` (config tuple → payload → orderId, which is **not**
-  indexed), both `Cron10` and `Cron100` heartbeats, venue registry events, and
-  curated-token `Transfer` (wallet balance hint). The `Cron100` topic0 is the
-  fixed legacy-system-contract constant; `Cron10` is `keccak256("Cron10(uint256)")`.
-  **TEMPORARY DUAL READ:** both topics are subscribed and either tick updates
-  Lasna liveness (status + metrics only — never stored, bus-published or
-  folded). The live tagged RC still emits `Cron10`; the prepared new RC ignores it and emits
-  `Cron100` after cutover. Dual read exists only so the auto-deployed API keeps
-  liveness across that transition and can be removed afterwards.
+  indexed), the `Cron100` heartbeat, venue registry events, and curated-token
+  `Transfer` (wallet balance hint). The `Cron100` topic0 is the fixed
+  legacy-system-contract constant. **LEGACY DUAL READ:** the indexer still
+  subscribes the retired deployment's legacy 10-second heartbeat topic alongside
+  `Cron100`; either tick updates Lasna liveness (status + metrics only — never
+  stored, bus-published or folded), but the live `bbc1540e` RC emits only
+  `Cron100`. The legacy topic is a redundant alias from the retired
+  `live-2026-11-27` deployment; that branch is now dead code and can be dropped
+  from `api/src/contracts.ts`, `indexer.ts` and `decode.ts` in a future cleanup.
 - Idempotent upsert on `(chain_id, tx_hash, log_index)`. On reconnect/startup,
   bounded HTTP `eth_getLogs` gap fill uses the proven caps: Base 200,
   Unichain 1000, Sepolia 500, Lasna 30 000 blocks, with 429 backoff and halving
@@ -101,17 +102,15 @@ curated-token catalogues (idempotent) and prunes expired rows (outbox 7 d, event
   transaction**; the typed in-process `EventBus` is published only after
   commit (`src/lib/bus.ts`) and can be swapped for a `PgNotifyBus` later.
 
-**Cron100 cutover (future, plan only):** update every address/topic source
-(`api/src/contracts.ts` included), redeploy this backend and confirm `/health`
-shows the new escrows **before** sending any test transaction on the new RC.
-Otherwise those events fall outside the initial backfill window and appear as
-empty terms / empty timelines. Because merging `api/**` auto-deploys this
-backend while the live RC still runs `Cron10`, the transition keeps **both**
-cron topics in `TOPICS`, both event ABIs, and both in the Lasna topic0 filter;
-`decode.ts` reports each as `cron10`/`cron100` with SSE name `heartbeat`, and
-`indexer.ts` treats either as liveness without persisting or publishing it.
-The new RC itself ignores `Cron10`; once cutover is verified the legacy topic
-can be dropped. Details in `personal/CRON100-RUNBOOK.md`.
+**Cron100 cutover (completed 2026-12-01):** the live RC is the Cron100 build
+(`bbc1540e`); see `docs/DEPLOYMENT.md` for the live addresses and proof. The
+indexer still carries both cron topic0s in `TOPICS`, both event ABIs and both
+in the Lasna topic0 filter — a harmless leftover from the pre-cutover dual
+read. `decode.ts` reports each as `cron10`/`cron100` with SSE name `heartbeat`,
+and `indexer.ts` treats either as liveness without persisting or publishing it.
+Since the live RC emits no legacy 10-second ticks, that branch is dead code
+and can be dropped in a future cleanup; `Cron100` is the heartbeat that matters. The
+historical runbook is `personal/CRON100-RUNBOOK.md` (gitignored).
 
 **Callback filter (live-receipt fix):** `CallbackRequest` is a system-contract
 event emitted for every requester. A live `SETTLE_REQUESTED` receipt showed
@@ -168,7 +167,7 @@ These are code changes only; nothing is applied to a live database or service.
   goes stale. They write no `keeper_state` rows and send no email; existing
   operator alerts are unchanged.
 
-**Cutover caveat (future):** `0001_refund_reason.sql` must reach the target DB
+**Migration caveat:** `0001_refund_reason.sql` must reach the target DB
 before this build serves traffic. `api/fly.toml` declares
 `[deploy] release_command = "node dist/db/migrate.js"`: Fly runs it with the
 app's `DATABASE_URL` secret on a temporary machine **before** the new app

@@ -1,6 +1,6 @@
 # Handshake — live Cron100 deployment (2026-12-01)
 
-Built from main commit bbc1540e (the Cron100 cutover). The retired deployment was tagged live-2026-11-27; its proof hashes are discarded and must not be reused. No mainnet addresses appear here.
+Built from main commit bbc1540e (the Cron100 cutover). The retired deployment was tagged live-2026-11-27; its proof hashes are discarded and must not be reused. The legacy `Cron10` heartbeat belongs only to that retired tag — the live deployment uses `Cron100`. No mainnet addresses appear here.
 
 One reactive contract on Reactive Lasna serves all 24 directed routes across Base Sepolia, Unichain Sepolia and Ethereum Sepolia. Six token-agnostic escrows hold the legs; the six test tokens are reused from the earlier deployment.
 
@@ -41,6 +41,8 @@ The three deployed test tokens per chain are ours and mintable from the app's Fa
 The catalog is the canonical token list in `ui/src/lib/tokens.json` (mirrored to `ui/public/tokens.json`) and `api/src/contracts.ts`. Note the two reused addresses: `0x6d1Da6e0…34E6` is tUSD on Base but tASSET on Unichain, and `0x58025878…c78c` is tASSET on Base but tUSD on Unichain. USDC is catalog-only, so it is deliberately excluded from the indexer log filter (the public faucet emits high-volume Transfer logs); balances are served by `/wallet/:address/balances`.
 
 ## Proof bundle — settlement (Base -> Unichain, 5/5)
+
+5/5 = all five settlement hops after `createOrder` confirmed with receipts. This is one settlement loop (n=1), not five loops.
 
 Order 0xf5d1cf7580d9e0408f1bf3896ffc52dad6319a24b761164ff6c706755c88844a, terms hash 0x037bd8ea184db092e70aee9f4a9123d7307557368c8676eb63ae17a8f19e4a8a, 2 tUSD -> 0.02 tASSET.
 
