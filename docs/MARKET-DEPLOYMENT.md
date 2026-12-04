@@ -1,6 +1,6 @@
 # Market deployment (single-RC venue registry)
 
-Status: **current as of 2026-11-27**. `script/Deploy.s.sol` and
+Status: **current as of 2026-12-01 (Cron100 deployment `bbc1540e`)**. `script/Deploy.s.sol` and
 `script/Fund.s.sol` read market parameters from the environment. With no
 override, they reproduce the live layout: **one** `HandshakeReactive` on Lasna,
 two tokens and two escrows per registered chain, three venues, 19 subscriptions.
@@ -17,7 +17,7 @@ Nothing here proposes a second RC — see the superseded note at the end.
 3. **`setVenue()` per chain** — `setVenue(chainId, paymentEscrow, assetEscrow)`
    is called **three times**, once per registered chain. Each call adds six
    topics for that chain; after all three, `subscriptionCount() == 19` (18 escrow
-   subscriptions + 1 cron heartbeat: `Cron10` on the live tag, `Cron100` in the prepared code). Registration is repeatable with a *different*
+   subscriptions + 1 cron heartbeat: `Cron100` on the live `bbc1540e` deployment; the legacy 10-second heartbeat belonged only to the retired `live-2026-11-27` tag). Registration is repeatable with a *different*
    escrow pair: `VenueInUse()` reverts while any non-closed order references the
    chain. Verify with `venue(chainId)` and `registeredChainIds()`.
 4. **Fund** — `script/Fund.s.sol` (or `AUTO_FUND=1` during deploy), only after

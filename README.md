@@ -2,7 +2,7 @@
 
 **Cross-chain OTC settlement: both legs release within 2s of the second lock, decided by one reactive tx on Lasna.**
 
-🔗 [Live app](https://handshake-reactive.vercel.app) · [Demo video](https://youtu.be/880S50HVJfg) · [Deployment, addresses & proofs](docs/DEPLOYMENT.md) · [DoraHacks BUIDL](https://dorahacks.io/build/53170) · [Submission text](docs/SUBMISSION.md)
+🔗 [Live app](https://handshake-reactive.vercel.app) · [Demo video](https://youtu.be/880S50HvJfg) · [Deployment, addresses & proofs](docs/DEPLOYMENT.md) · [DoraHacks BUIDL](https://dorahacks.io/build/53170) · [Submission text](docs/SUBMISSION.md)
 
 [![ci](https://github.com/koredeycode/handshake-reactive/actions/workflows/ci.yml/badge.svg)](https://github.com/koredeycode/handshake-reactive/actions/workflows/ci.yml)
 
@@ -19,7 +19,7 @@ Measured on-chain from the **second** lock (the first leg's age is irrelevant to
 
 Full receipts and the 1-second caveat: [docs/LATENCY.md](docs/LATENCY.md).
 
-Distribution across 24 settled loops in the local four-chain matrix (wall-clock, includes RPC/indexer delay): second lock → `react()` p50 **150 ms** / p95 **431 ms** / worst **759 ms**; second lock → second release p50 **344 ms** / p95 **1,695 ms** / worst **1,722 ms**. The live tagged RC's idle cron cost is ~67 lREACT/day; the prepared `Cron100` cutover would cut that to ~6.7 lREACT/day. Cost methodology and refund-path numbers: [docs/LATENCY.md](docs/LATENCY.md).
+The table above is **live testnet** (one full settlement loop with on-chain receipts, n=1; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). The distribution below is **local fork, n=24, wall-clock (includes RPC/indexer delay) — not live testnet**: second lock → `react()` p50 **150 ms** / p95 **431 ms** / worst **759 ms**; second lock → second release p50 **344 ms** / p95 **1,695 ms** / worst **1,722 ms**. No live p50/p95 distribution is claimed, because only one live settlement bundle has published receipts. The live RC's idle cron cost is **~6.7 lREACT/day** under Cron100; the retired `live-2026-11-27` deployment (legacy 10-second heartbeat) burned ~67 lREACT/day. Cost methodology, the local-fork figures and refund-path numbers: [docs/LATENCY.md](docs/LATENCY.md).
 
 ## Why Reactive / Omni is necessary
 
@@ -88,7 +88,7 @@ flowchart LR
     TASSET --- AE
 ```
 
-The third registered chain (Ethereum Sepolia, `11155111`) follows the same shape with its own payment/asset escrow pair and callback proxy; it is omitted from the diagram for clarity. The live deployment uses legacy `Cron10` as the heartbeat; `main` carries Cron100-ready code for the future cutover.
+The third registered chain (Ethereum Sepolia, `11155111`) follows the same shape with its own payment/asset escrow pair and callback proxy; it is omitted from the diagram for clarity. The live deployment uses `Cron100` as the heartbeat (built from `bbc1540e`); the legacy 10-second heartbeat belonged only to the retired `live-2026-11-27` deployment.
 
 ### Sequence — named-seller settlement
 
@@ -171,7 +171,7 @@ These are deliberate scope decisions, not hidden failures:
 
 - **No Reactive-independent escape hatch yet.** Today only the reactive contract can refund a locked leg (`refund` is `onlyServiceProvider` + `onlyCallbackSender`). If the RC ran out of lREACT or Reactive stopped delivering, a depositor would have no on-chain exit. Planned remedy: `emergencyRefund(orderId)` on each escrow, callable only by the depositor after `deadline + EMERGENCY_DELAY` (e.g. 7 days), refused once the leg is no longer `LOCKED`, and emitted as a distinct terminal refund event. Require `settleRequested == false` so a still-in-flight counter-leg release cannot be refunded out from under a settled trade; the 7-day delay is far beyond any honest settlement window. This needs new escrow code, tests for both the never-decided and already-settled cases, and a redeploy — it is **not** part of the live deployment.
 - **Settlement is eventual, not single-transaction atomic.** The two releases land in separate transactions; `retry()` and the bounded cron sweep finish a dropped leg. This is documented in the guarantees section above.
-- **Live contracts differ from `main`.** The live deployment is tagged `live-2026-11-27`; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and the linked diff. Cron100-ready contract changes are prepared but not deployed.
+- **Live contracts are built from `bbc1540e`.** The live deployment is the Cron100 cutover (2026-12-01), not the retired `live-2026-11-27` tag; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [docs/SOURCIFY.md](docs/SOURCIFY.md).
 - **Testnet demo tokens.** `TestUSD` / `TestAsset` are publicly mintable. A real testnet stablecoin route (Circle USDC on Base/Unichain Sepolia) is the next deployment step.
 - **Nowhere is a private key or `.env` committed.** The faucet uses testnet-only public mint functions.
 

@@ -26,7 +26,7 @@ transactions and settlement proof for the contracts live in
 4 chains over WSS ──one raw eth_subscribe("logs") per chain──▶ indexer
                                                                │ decode + fold + dedupe
                                                                │ (cron heartbeat excluded: liveness only,
-                                                               │  never stored; dual-read Cron10 + Cron100 until cutover)
+                                                               │  never stored; Cron100 is the live heartbeat)
                                                                ▼
                                            Supabase (orders, legs, events, outbox,
                                            tokens, wallet cache, keeper tables)
@@ -50,13 +50,15 @@ transactions and settlement proof for the contracts live in
 - Event inserts, order/leg folding and outbox rows commit in **one transaction**;
   the typed in-process bus (`api/src/lib/bus.ts`) publishes only after commit.
   Reorged logs are marked removed and affected orders are rebuilt from surviving
-  events, after which clients receive a `resync` frame. **TEMPORARY DUAL READ:**
-  both `Cron10` (what the live tagged RC still emits) and `Cron100` (prepared RC) ticks
-  are liveness-only: either updates indexer status and metrics but is never
+  events, after which clients receive a `resync` frame. **LEGACY DUAL READ:**
+  the indexer still decodes the legacy 10-second cron topic alongside `Cron100`
+  as liveness-only — either updates indexer status and metrics but is never
   stored as an event row, published to the bus or folded into an order. Both
-  topic0s are in the Lasna subscription/getLogs filter and both decode to the
-  `heartbeat` SSE name. The new RC ignores `Cron10` itself; dual read exists
-  only to keep liveness across the cutover and can be removed afterwards.
+  topic0s remain in the Lasna subscription/getLogs filter and both decode to the
+  `heartbeat` SSE name. The live `bbc1540e` RC emits only `Cron100`, so the
+  legacy topic is now dead code (a leftover from the retired
+  `live-2026-11-27` deployment) and can be dropped from `api/src/contracts.ts` /
+  `indexer.ts` / `decode.ts` at any time.
   Foreign `CallbackRequest` logs are filtered by topic2 (`contract_`, the
   requesting RC), **not** topic3 (`subscriber_`): a live receipt showed topic3
   holds the escrow/token destination, so filtering on it dropped all of our own
@@ -225,9 +227,9 @@ manual top-ups, so there is no key in Fly, Supabase or the UI. The `keeper_state
 `topups_total` has no increment site in the deployed API today. **FUTURE (plan
 only):** `keeper.status` also comes from the read-only RC telemetry poll
 (`readRcTelemetry`) rather than from those idle rows — see SSE `/stream` above.
-The full future Cron100/keeper cutover procedure is in
-`personal/CRON100-RUNBOOK.md` (gitignored) and `personal/PLATFORM-PLAN.md` §9 —
-**do not implement it as part of this runbook**.
+The Cron100 cutover was completed on 2026-12-01 (`bbc1540e`); its runbook is
+retained for reference in `personal/CRON100-RUNBOOK.md` (gitignored) and
+`personal/PLATFORM-PLAN.md` §9. The signing keeper remains deferred.
 
 ## Observability
 

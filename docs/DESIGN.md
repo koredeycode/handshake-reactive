@@ -4,7 +4,7 @@ Judge-facing overview: [README.md](../README.md). Live addresses and proofs: [DE
 
 ## Subscriptions
 
-`setVenue(chainId, paymentEscrow, assetEscrow)` registers a venue **per chain**. Six escrow event topics × three chains + one cron heartbeat from the legacy system contract `0x0000000000000000000000000000000000fffFfF` = **19 subscriptions** on the live deployment. `react()` is `onlySystem` and filters both the cron source address and its exact topic0. `VenueInUse()` blocks venue rotation while orders are in flight. `main` carries Cron100-ready code for the future cutover; the live contracts still use legacy Cron10.
+`setVenue(chainId, paymentEscrow, assetEscrow)` registers a venue **per chain**. Six escrow event topics × three chains + one `Cron100` heartbeat from the legacy system contract `0x0000000000000000000000000000000000fffFfF` = **19 subscriptions** on the live deployment. `react()` is `onlySystem` and filters both the cron source address and its exact topic0. `VenueInUse()` blocks venue rotation while orders are in flight. The live contracts are built from `bbc1540e` and use `Cron100`; the legacy 10-second heartbeat belonged only to the retired `live-2026-11-27` deployment.
 
 ## Nonce and callback authentication
 
